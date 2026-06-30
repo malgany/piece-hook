@@ -1,0 +1,17 @@
+{
+  "name": "futebol-embaixadinha",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "test": "node tests/scoring.test.mjs && node tests/flow.test.mjs"
+  },
+  "dependencies": {
+    "vite": "^7.1.5"
+  },
+  "devDependencies": {
+    "playwright": "^1.55.0"
+  }
+}
