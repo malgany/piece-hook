@@ -300,3 +300,23 @@ body.object-editor-active canvas:active {
   bottom: -7px;
   cursor: nwse-resize;
 }
+
+.object-connection-point {
+  position: fixed;
+  z-index: 21;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 2px solid #fff5f3;
+  border-radius: 50%;
+  background: #ff3b30;
+  box-shadow:
+    0 0 0 2px rgb(60 0 0 / 54%),
+    0 3px 10px rgb(0 0 0 / 35%);
+  transform: translate(-50%, -50%);
+  cursor: grab;
+}
+
+.object-connection-point:active {
+  cursor: grabbing;
+}

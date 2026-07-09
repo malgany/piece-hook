@@ -5,7 +5,7 @@ import './styles.css';
 const app = document.querySelector('#app');
 const isLocalDebug = import.meta.env.DEV || ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
 const debugStorageKey = 'futebol-embaixadinha:debug';
-const debugObjectsVersion = 7;
+const debugObjectsVersion = 13;
 const debugWaterColorsVersion = 2;
 const waterColorDefaults = {
   surfaceDeep: '#0b8eb8',
@@ -127,9 +127,9 @@ const backgroundRidge = new THREE.Mesh(
   })
 );
 const ridgeTransform = getSavedObjectTransform('backgroundRidge', {
-  x: 0.6793,
+  x: 0.6898,
   y: 1.8758,
-  z: -4.4903,
+  z: -4.4907,
   scale: 1.0729,
   rotationZ: 0,
 });
@@ -152,9 +152,9 @@ boatBack.renderOrder = 4.6;
 boatFront.renderOrder = 6;
 platform.add(boatBack, boatFront);
 const boatFrontTransform = getSavedObjectTransform('barco1', {
-  x: 0.84,
-  y: 0.27,
-  z: 2.94,
+  x: 0.8464,
+  y: 0.2685,
+  z: 2.9245,
   scale: 1.3252,
   rotationZ: 0,
 });
@@ -192,37 +192,64 @@ const fisherBackArmHeight = 0.46;
 const fisherBackArmWidth = fisherBackArmHeight * (236 / 149);
 const fisherBody = makeCharacterPart(fisherBodyTexture, fisherBodyWidth, fisherBodyHeight, 5);
 const fisherHead = makeCharacterPart(fisherHeadTexture, fisherHeadWidth, fisherHeadHeight, 5.25);
-const fisherArm = makeCharacterPart(fisherArmTexture, fisherArmWidth, fisherArmHeight, 5.2);
+const fisherArm = makeCharacterPart(fisherArmTexture, fisherArmWidth, fisherArmHeight, 5.35);
 const fisherBackArm = makeCharacterPart(fisherBackArmTexture, fisherBackArmWidth, fisherBackArmHeight, 4.9);
+const fisherRig = new THREE.Group();
+const fisherHeadPivot = new THREE.Group();
+const fisherArmPivot = new THREE.Group();
+const fisherBackArmPivot = new THREE.Group();
+const fisherAnimationState = {
+  bodyTilt: 0,
+  headTilt: 0,
+  headBob: 0,
+  armSwing: 0,
+  backArmSwing: 0,
+};
 const fisherBodyTransform = getSavedObjectTransform('fisherBody', {
-  x: 0.777,
-  y: 0.3656,
-  z: 2.6982,
+  x: 0.035,
+  y: 0.6018,
+  z: 2.687,
   scale: 0.82,
   rotationZ: 0,
+  anchorX: -0.4514,
+  anchorY: -0.0269,
+  anchorZ: -0.1792,
 });
 const fisherHeadTransform = getSavedObjectTransform('fisherHead', {
-  x: 0.8971,
-  y: 1,
-  z: 2.7058,
-  scale: 0.82,
-  rotationZ: 0,
+  x: 0.1373,
+  y: 0.7473,
+  z: 0.0093,
+  scale: 1,
+  rotationZ: -0.2924,
+  anchorX: 0.2828,
+  anchorY: 0.5141,
+  anchorZ: -0.0017,
 });
 const fisherArmTransform = getSavedObjectTransform('fisherArm', {
-  x: 0.9155,
-  y: 0.3488,
-  z: 2.7745,
-  scale: 0.82,
-  rotationZ: 0,
+  x: 0.1926,
+  y: 0.0315,
+  z: 0.093,
+  scale: 1.2409,
+  rotationZ: -0.2264,
+  anchorX: 0.4791,
+  anchorY: 0.2257,
+  anchorZ: 0.0791,
 });
 const fisherBackArmTransform = getSavedObjectTransform('fisherBackArm', {
-  x: 0.5918,
-  y: 0.4884,
-  z: 2.7082,
-  scale: 0.82,
-  rotationZ: -0.04,
+  x: -0.2178,
+  y: 0.1451,
+  z: 0.0122,
+  scale: 1,
+  rotationZ: -5.9328,
+  anchorX: 0.1244,
+  anchorY: 0.1797,
+  anchorZ: 0.0153,
 });
-platform.add(fisherBackArm, fisherBody, fisherArm, fisherHead);
+fisherBackArmPivot.add(fisherBackArm);
+fisherArmPivot.add(fisherArm);
+fisherHeadPivot.add(fisherHead);
+fisherRig.add(fisherBackArmPivot, fisherBody, fisherHeadPivot, fisherArmPivot);
+platform.add(fisherRig);
 applyFisherVisualTransform(0, 0, 0, 0);
 
 const editableObjects = [
@@ -245,14 +272,17 @@ const editableObjects = [
   {
     id: 'fisherBackArm',
     mesh: fisherBackArm,
+    pivot: fisherBackArmPivot,
     transform: fisherBackArmTransform,
     width: fisherBackArmWidth,
     height: fisherBackArmHeight,
+    dragMode: 'rotate',
     apply: applyFisherBackArmVisualTransform,
   },
   {
     id: 'fisherBody',
     mesh: fisherBody,
+    connectionParent: boatFront,
     transform: fisherBodyTransform,
     width: fisherBodyWidth,
     height: fisherBodyHeight,
@@ -261,17 +291,21 @@ const editableObjects = [
   {
     id: 'fisherArm',
     mesh: fisherArm,
+    pivot: fisherArmPivot,
     transform: fisherArmTransform,
     width: fisherArmWidth,
     height: fisherArmHeight,
+    dragMode: 'rotate',
     apply: applyFisherArmVisualTransform,
   },
   {
     id: 'fisherHead',
     mesh: fisherHead,
+    pivot: fisherHeadPivot,
     transform: fisherHeadTransform,
     width: fisherHeadWidth,
     height: fisherHeadHeight,
+    dragMode: 'rotate',
     apply: applyFisherHeadVisualTransform,
   },
   {
@@ -760,32 +794,74 @@ function applyBoatBackVisualTransform(bob = 0, tilt = 0) {
 }
 
 function applyFisherVisualTransform(bodyTilt, headTilt, armSwing, backArmSwing) {
-  applyFisherBodyVisualTransform(bodyTilt);
-  applyFisherHeadVisualTransform(headTilt - bodyTilt * 0.4, Math.sin(clock.elapsedTime * 0.9) * 0.025);
-  applyFisherArmVisualTransform(armSwing);
-  applyFisherBackArmVisualTransform(backArmSwing);
+  fisherAnimationState.bodyTilt = bodyTilt;
+  fisherAnimationState.headTilt = headTilt - bodyTilt * 0.4;
+  fisherAnimationState.headBob = Math.sin(clock.elapsedTime * 0.9) * 0.025;
+  fisherAnimationState.armSwing = armSwing;
+  fisherAnimationState.backArmSwing = backArmSwing;
+
+  applyFisherBodyVisualTransform();
+  applyFisherHeadVisualTransform();
+  applyFisherArmVisualTransform();
+  applyFisherBackArmVisualTransform();
 }
 
-function applyFisherBodyVisualTransform(rotationOffset = 0) {
-  applyPartVisualTransform(fisherBody, fisherBodyTransform, rotationOffset);
+function applyFisherBodyVisualTransform(rotationOffset = fisherAnimationState.bodyTilt) {
+  fisherRig.position.set(fisherBodyTransform.x, fisherBodyTransform.y, fisherBodyTransform.z);
+  fisherRig.rotation.z = fisherBodyTransform.rotationZ + rotationOffset;
+  fisherRig.scale.setScalar(fisherBodyTransform.scale);
+
+  fisherBody.position.set(0, 0, 0);
+  fisherBody.rotation.z = 0;
+  fisherBody.scale.setScalar(1);
 }
 
-function applyFisherHeadVisualTransform(rotationOffset = 0, yOffset = 0) {
-  applyPartVisualTransform(fisherHead, fisherHeadTransform, rotationOffset, yOffset);
+function applyFisherHeadVisualTransform(
+  rotationOffset = fisherAnimationState.headTilt,
+  yOffset = fisherAnimationState.headBob
+) {
+  applyAnchoredPartVisualTransform(
+    fisherHeadPivot,
+    fisherHead,
+    fisherHeadTransform,
+    getTransformAnchor(fisherHeadTransform),
+    rotationOffset,
+    yOffset
+  );
 }
 
-function applyFisherArmVisualTransform(rotationOffset = 0) {
-  applyPartVisualTransform(fisherArm, fisherArmTransform, rotationOffset);
+function applyFisherArmVisualTransform(rotationOffset = fisherAnimationState.armSwing) {
+  applyAnchoredPartVisualTransform(
+    fisherArmPivot,
+    fisherArm,
+    fisherArmTransform,
+    getTransformAnchor(fisherArmTransform),
+    rotationOffset
+  );
 }
 
-function applyFisherBackArmVisualTransform(rotationOffset = 0) {
-  applyPartVisualTransform(fisherBackArm, fisherBackArmTransform, rotationOffset);
+function applyFisherBackArmVisualTransform(rotationOffset = fisherAnimationState.backArmSwing) {
+  applyAnchoredPartVisualTransform(
+    fisherBackArmPivot,
+    fisherBackArm,
+    fisherBackArmTransform,
+    getTransformAnchor(fisherBackArmTransform),
+    rotationOffset
+  );
 }
 
-function applyPartVisualTransform(mesh, transform, rotationOffset = 0, yOffset = 0) {
-  mesh.position.set(transform.x, transform.y + yOffset, transform.z);
-  mesh.rotation.z = transform.rotationZ + rotationOffset;
-  mesh.scale.setScalar(transform.scale);
+function getTransformAnchor(transform) {
+  return new THREE.Vector3(transform.anchorX || 0, transform.anchorY || 0, transform.anchorZ || 0);
+}
+
+function applyAnchoredPartVisualTransform(pivot, mesh, transform, anchor, rotationOffset = 0, yOffset = 0) {
+  pivot.position.set(anchor.x, anchor.y + yOffset, anchor.z);
+  pivot.rotation.z = transform.rotationZ + rotationOffset;
+  pivot.scale.setScalar(transform.scale);
+
+  mesh.position.set(transform.x - anchor.x, transform.y - anchor.y, transform.z - anchor.z);
+  mesh.rotation.z = 0;
+  mesh.scale.setScalar(1);
 }
 
 function applyRidgeVisualTransform() {
@@ -800,6 +876,7 @@ function loadDebugState() {
     gridVisible: false,
     objectMoveEnabled: false,
     objectResizeEnabled: false,
+    objectConnectionPointsEnabled: false,
     objects: {},
     objectsVersion: debugObjectsVersion,
     waterColors: waterColorDefaults,
@@ -889,13 +966,21 @@ function getSavedObjectTransform(id, defaults) {
 }
 
 function normalizeObjectTransform(value, defaults) {
-  return {
+  const transform = {
     x: Number.isFinite(value.x) ? value.x : defaults.x,
     y: Number.isFinite(value.y) ? value.y : defaults.y,
     z: Number.isFinite(value.z) ? value.z : defaults.z,
     scale: Number.isFinite(value.scale) ? THREE.MathUtils.clamp(value.scale, 0.18, 4) : defaults.scale,
     rotationZ: Number.isFinite(value.rotationZ) ? value.rotationZ : defaults.rotationZ,
   };
+
+  if (Number.isFinite(defaults.anchorX)) {
+    transform.anchorX = Number.isFinite(value.anchorX) ? value.anchorX : defaults.anchorX;
+    transform.anchorY = Number.isFinite(value.anchorY) ? value.anchorY : defaults.anchorY;
+    transform.anchorZ = Number.isFinite(value.anchorZ) ? value.anchorZ : defaults.anchorZ;
+  }
+
+  return transform;
 }
 
 function saveObjectTransformsSoon() {
@@ -903,6 +988,7 @@ function saveObjectTransformsSoon() {
     return;
   }
 
+  updateDebugObjectOutput();
   window.clearTimeout(objectSaveTimer);
   objectSaveTimer = window.setTimeout(() => {
     saveObjectTransforms();
@@ -917,16 +1003,25 @@ function saveObjectTransforms() {
   });
 
   saveDebugState({ objects });
+  updateDebugObjectOutput();
 }
 
 function serializeObjectTransform(transform) {
-  return {
+  const serialized = {
     x: roundTransformValue(transform.x),
     y: roundTransformValue(transform.y),
     z: roundTransformValue(transform.z),
     scale: roundTransformValue(transform.scale),
     rotationZ: roundTransformValue(transform.rotationZ),
   };
+
+  if (Number.isFinite(transform.anchorX)) {
+    serialized.anchorX = roundTransformValue(transform.anchorX);
+    serialized.anchorY = roundTransformValue(transform.anchorY);
+    serialized.anchorZ = roundTransformValue(transform.anchorZ);
+  }
+
+  return serialized;
 }
 
 function roundTransformValue(value) {
@@ -985,13 +1080,17 @@ function createObjectEditor() {
   const editor = {
     moveEnabled: Boolean(debugState.objectMoveEnabled),
     resizeEnabled: Boolean(debugState.objectResizeEnabled),
+    connectionPointsEnabled: Boolean(debugState.objectConnectionPointsEnabled),
     selected: null,
     dragging: null,
     resizing: null,
+    movingConnectionPoint: null,
     overlay: null,
+    connectionHandle: null,
     lastPick: null,
     setMoveEnabled,
     setResizeEnabled,
+    setConnectionPointsEnabled,
     applyLocalChanges,
     copyProperties,
     getExportText,
@@ -1011,11 +1110,32 @@ function createObjectEditor() {
     <button class="object-selection__handle object-selection__handle--se" type="button" data-corner="se" aria-label="Redimensionar canto inferior direito"></button>
   `;
   document.body.appendChild(editor.overlay);
+  editor.connectionHandle = document.createElement('button');
+  editor.connectionHandle.className = 'object-connection-point';
+  editor.connectionHandle.type = 'button';
+  editor.connectionHandle.hidden = true;
+  editor.connectionHandle.title = 'Mover ponto de conexao';
+  editor.connectionHandle.setAttribute('aria-label', 'Mover ponto de conexao');
+  Object.assign(editor.connectionHandle.style, {
+    position: 'fixed',
+    zIndex: '21',
+    width: '16px',
+    height: '16px',
+    padding: '0',
+    border: '2px solid #fff5f3',
+    borderRadius: '50%',
+    background: '#ff3b30',
+    boxShadow: '0 0 0 2px rgb(60 0 0 / 54%), 0 3px 10px rgb(0 0 0 / 35%)',
+    cursor: 'grab',
+    transform: 'translate(-50%, -50%)',
+  });
+  document.body.appendChild(editor.connectionHandle);
 
   renderer.domElement.addEventListener('pointerdown', handleObjectPointerDown);
   window.addEventListener('pointermove', handleObjectPointerMove);
   window.addEventListener('pointerup', handleObjectPointerUp);
   window.addEventListener('blur', stopObjectInteraction);
+  editor.connectionHandle.addEventListener('pointerdown', handleConnectionPointPointerDown);
 
   editor.overlay.querySelectorAll('.object-selection__handle').forEach((handle) => {
     handle.addEventListener('pointerdown', handleResizePointerDown);
@@ -1041,15 +1161,25 @@ function createObjectEditor() {
     if (!enabled) {
       stopObjectInteraction();
       editor.selected = null;
+      editor.connectionPointsEnabled = false;
     }
 
-    saveDebugState({ objectMoveEnabled: enabled });
+    saveDebugState({
+      objectMoveEnabled: enabled,
+      objectConnectionPointsEnabled: editor.connectionPointsEnabled,
+    });
     updateObjectEditorOverlay();
   }
 
   function setResizeEnabled(enabled) {
     editor.resizeEnabled = enabled;
     saveDebugState({ objectResizeEnabled: enabled });
+    updateObjectEditorOverlay();
+  }
+
+  function setConnectionPointsEnabled(enabled) {
+    editor.connectionPointsEnabled = enabled;
+    saveDebugState({ objectConnectionPointsEnabled: enabled });
     updateObjectEditorOverlay();
   }
 
@@ -1102,11 +1232,19 @@ function createObjectEditor() {
     }
 
     const editableObject = getDragTargetFromCandidates(candidates);
-    const startPoint = getPointerPointOnCameraPlane(event, editableObject.mesh.position);
+    const isRotationDrag = editableObject.dragMode === 'rotate';
+    const worldPosition = getEditableObjectWorldPosition(editableObject);
+    const pivotWorldPosition = getEditableObjectPivotWorldPosition(editableObject);
+    const startPoint = isRotationDrag ? null : getPointerPointOnCameraPlane(event, worldPosition);
 
-    if (!startPoint) {
+    if (!isRotationDrag && !startPoint) {
       return;
     }
+
+    const pivotScreenPoint = isRotationDrag ? getScreenPoint(pivotWorldPosition) : null;
+    const startPointerAngle = pivotScreenPoint
+      ? Math.atan2(event.clientY - pivotScreenPoint.y, event.clientX - pivotScreenPoint.x)
+      : 0;
 
     event.preventDefault();
     renderer.domElement.setPointerCapture(event.pointerId);
@@ -1121,12 +1259,19 @@ function createObjectEditor() {
       moved: false,
       startPoint,
       startTransform: { ...editableObject.transform },
-      plane: getCameraDragPlane(editableObject.mesh.position),
+      pivotScreenPoint,
+      startPointerAngle,
+      plane: isRotationDrag ? null : getCameraDragPlane(worldPosition),
     };
     updateObjectEditorOverlay();
   }
 
   function handleObjectPointerMove(event) {
+    if (editor.movingConnectionPoint) {
+      updateConnectionPoint(event);
+      return;
+    }
+
     if (editor.resizing) {
       updateResize(event);
       return;
@@ -1136,15 +1281,8 @@ function createObjectEditor() {
       return;
     }
 
-    const currentPoint = getPointerPointOnPlane(event, editor.dragging.plane);
-
-    if (!currentPoint) {
-      return;
-    }
-
     event.preventDefault();
-    const { editableObject, startPoint, startTransform } = editor.dragging;
-    const delta = currentPoint.clone().sub(startPoint);
+    const { editableObject, pivotScreenPoint, startPointerAngle, startPoint, startTransform } = editor.dragging;
     const movedDistance = distance2d(
       editor.dragging.startClientX,
       editor.dragging.startClientY,
@@ -1156,14 +1294,40 @@ function createObjectEditor() {
       editor.dragging.moved = true;
     }
 
-    editableObject.transform.x = startTransform.x + delta.x;
-    editableObject.transform.y = startTransform.y + delta.y;
-    editableObject.transform.z = startTransform.z + delta.z;
+    if (editableObject.dragMode === 'rotate') {
+      if (!pivotScreenPoint) {
+        return;
+      }
+
+      const currentPointerAngle = Math.atan2(
+        event.clientY - pivotScreenPoint.y,
+        event.clientX - pivotScreenPoint.x
+      );
+      editableObject.transform.rotationZ = startTransform.rotationZ + currentPointerAngle - startPointerAngle;
+    } else {
+      const currentPoint = getPointerPointOnPlane(event, editor.dragging.plane);
+
+      if (!currentPoint) {
+        return;
+      }
+
+      const delta = currentPoint.clone().sub(startPoint);
+      editableObject.transform.x = startTransform.x + delta.x;
+      editableObject.transform.y = startTransform.y + delta.y;
+      editableObject.transform.z = startTransform.z + delta.z;
+    }
+
     editableObject.apply(0, 0);
     saveObjectTransformsSoon();
   }
 
   function handleObjectPointerUp(event) {
+    if (editor.movingConnectionPoint && editor.movingConnectionPoint.pointerId === event.pointerId) {
+      stopObjectInteraction();
+      saveObjectTransforms();
+      return;
+    }
+
     if (editor.resizing && editor.resizing.pointerId === event.pointerId) {
       stopObjectInteraction();
       saveObjectTransforms();
@@ -1188,12 +1352,79 @@ function createObjectEditor() {
     saveObjectTransforms();
   }
 
+  function handleConnectionPointPointerDown(event) {
+    if (
+      !editor.moveEnabled ||
+      !editor.connectionPointsEnabled ||
+      !hasConnectionPoint(editor.selected) ||
+      event.button !== 0
+    ) {
+      return;
+    }
+
+    const editableObject = editor.selected;
+    const connectionPosition = getEditableObjectConnectionWorldPosition(editableObject);
+    const startPoint = getPointerPointOnCameraPlane(event, connectionPosition);
+
+    if (!startPoint) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    editor.connectionHandle.setPointerCapture(event.pointerId);
+    controls.enabled = false;
+    editableObject.mesh.updateMatrixWorld(true);
+    editor.movingConnectionPoint = {
+      pointerId: event.pointerId,
+      editableObject,
+      plane: getCameraDragPlane(connectionPosition),
+      startPoint,
+      startAnchor: getTransformAnchor(editableObject.transform),
+      connectionParent: getConnectionParent(editableObject),
+      visualLocalCenter: editableObject.pivot
+        ? getObjectLocalPoint(editableObject.mesh, editableObject.pivot.parent)
+        : null,
+    };
+  }
+
+  function updateConnectionPoint(event) {
+    if (!editor.movingConnectionPoint || editor.movingConnectionPoint.pointerId !== event.pointerId) {
+      return;
+    }
+
+    const currentPoint = getPointerPointOnPlane(event, editor.movingConnectionPoint.plane);
+
+    if (!currentPoint) {
+      return;
+    }
+
+    event.preventDefault();
+    const { editableObject, startPoint, startAnchor, connectionParent, visualLocalCenter } =
+      editor.movingConnectionPoint;
+    const currentLocalPoint = connectionParent.worldToLocal(currentPoint.clone());
+    const startLocalPoint = connectionParent.worldToLocal(startPoint.clone());
+    const nextAnchor = startAnchor.clone().add(currentLocalPoint.sub(startLocalPoint));
+
+    editableObject.transform.anchorX = nextAnchor.x;
+    editableObject.transform.anchorY = nextAnchor.y;
+    editableObject.transform.anchorZ = nextAnchor.z;
+
+    if (visualLocalCenter) {
+      preserveAnchoredPartVisualCenter(editableObject, visualLocalCenter, nextAnchor);
+    }
+
+    editableObject.apply();
+    saveObjectTransformsSoon();
+    updateObjectEditorOverlay();
+  }
+
   function handleResizePointerDown(event) {
     if (!editor.moveEnabled || !editor.resizeEnabled || !editor.selected) {
       return;
     }
 
-    const center = getScreenPoint(editor.selected.mesh.position);
+    const center = getScreenPoint(getEditableObjectWorldPosition(editor.selected));
 
     if (!center) {
       return;
@@ -1235,8 +1466,17 @@ function createObjectEditor() {
       }
     }
 
+    if (editor.movingConnectionPoint) {
+      try {
+        editor.connectionHandle.releasePointerCapture(editor.movingConnectionPoint.pointerId);
+      } catch {
+        // Pointer capture can already be released by the browser.
+      }
+    }
+
     editor.dragging = null;
     editor.resizing = null;
+    editor.movingConnectionPoint = null;
     controls.enabled = true;
   }
 }
@@ -1272,6 +1512,7 @@ function cyclePickedObject(event, candidates) {
 
 function getEditableObjectHits(event) {
   const raycaster = new THREE.Raycaster();
+  platform.updateMatrixWorld(true);
   raycaster.setFromCamera(getPointerNdc(event), camera);
   const hits = raycaster.intersectObjects(
     editableObjects.map((editableObject) => editableObject.mesh),
@@ -1296,7 +1537,10 @@ function getEditableObjectHits(event) {
     hitObjects.push(editableObject);
   });
 
-  return hitObjects.sort((a, b) => {
+  const foregroundHits =
+    hitObjects.length > 1 ? hitObjects.filter((object) => object.id !== 'backgroundRidge') : hitObjects;
+
+  return foregroundHits.sort((a, b) => {
     const renderDelta = (b.mesh.renderOrder || 0) - (a.mesh.renderOrder || 0);
     return renderDelta || editableObjects.indexOf(a) - editableObjects.indexOf(b);
   });
@@ -1358,6 +1602,48 @@ function distance2d(ax, ay, bx, by) {
   return Math.hypot(ax - bx, ay - by);
 }
 
+function getEditableObjectWorldPosition(editableObject) {
+  return editableObject.mesh.getWorldPosition(new THREE.Vector3());
+}
+
+function getEditableObjectPivotWorldPosition(editableObject) {
+  return (editableObject.pivot || editableObject.mesh).getWorldPosition(new THREE.Vector3());
+}
+
+function hasConnectionPoint(editableObject) {
+  return Boolean(editableObject && Number.isFinite(editableObject.transform.anchorX));
+}
+
+function getConnectionParent(editableObject) {
+  return editableObject.connectionParent || editableObject.pivot?.parent || platform;
+}
+
+function getEditableObjectConnectionWorldPosition(editableObject) {
+  const parent = getConnectionParent(editableObject);
+  const anchor = getTransformAnchor(editableObject.transform);
+  parent.updateMatrixWorld(true);
+  return parent.localToWorld(anchor);
+}
+
+function getObjectLocalPoint(object, parent) {
+  return parent.worldToLocal(object.getWorldPosition(new THREE.Vector3()));
+}
+
+function preserveAnchoredPartVisualCenter(editableObject, visualLocalCenter, nextAnchor) {
+  const { pivot, transform } = editableObject;
+
+  if (!pivot) {
+    return;
+  }
+
+  const inverseRotation = new THREE.Matrix4().makeRotationZ(-pivot.rotation.z);
+  const offset = visualLocalCenter.clone().sub(nextAnchor).applyMatrix4(inverseRotation);
+  const scale = transform.scale || 1;
+  transform.x = nextAnchor.x + offset.x / scale;
+  transform.y = nextAnchor.y + offset.y / scale;
+  transform.z = nextAnchor.z + offset.z / scale;
+}
+
 function updateObjectEditorOverlay() {
   if (!objectEditor?.overlay) {
     return;
@@ -1366,6 +1652,7 @@ function updateObjectEditorOverlay() {
   const editableObject = objectEditor.selected;
   const shouldShow = objectEditor.moveEnabled && editableObject;
   objectEditor.overlay.hidden = !shouldShow;
+  updateConnectionPointOverlay(editableObject, shouldShow);
 
   if (!shouldShow) {
     return;
@@ -1384,6 +1671,7 @@ function updateObjectEditorOverlay() {
 
   if (points.length !== 4) {
     objectEditor.overlay.hidden = true;
+    updateConnectionPointOverlay(editableObject, false);
     return;
   }
 
@@ -1397,6 +1685,33 @@ function updateObjectEditorOverlay() {
   objectEditor.overlay.style.width = `${maxX - minX}px`;
   objectEditor.overlay.style.height = `${maxY - minY}px`;
   objectEditor.overlay.classList.toggle('object-selection--resize', objectEditor.resizeEnabled);
+  updateConnectionPointOverlay(editableObject, true);
+}
+
+function updateConnectionPointOverlay(editableObject, selectionVisible) {
+  if (!objectEditor?.connectionHandle) {
+    return;
+  }
+
+  const shouldShow =
+    selectionVisible &&
+    objectEditor.connectionPointsEnabled &&
+    hasConnectionPoint(editableObject);
+  objectEditor.connectionHandle.hidden = !shouldShow;
+
+  if (!shouldShow) {
+    return;
+  }
+
+  const point = getScreenPoint(getEditableObjectConnectionWorldPosition(editableObject));
+
+  if (!point) {
+    objectEditor.connectionHandle.hidden = true;
+    return;
+  }
+
+  objectEditor.connectionHandle.style.left = `${point.x}px`;
+  objectEditor.connectionHandle.style.top = `${point.y}px`;
 }
 
 function getScreenPoint(worldPoint) {
@@ -1445,6 +1760,10 @@ function setupDebugPanel() {
         <input class="debug-object-resize-toggle" type="checkbox" />
         <span>Redimensionar</span>
       </label>
+      <label class="debug-toggle debug-toggle--nested debug-connection-points-row">
+        <input class="debug-connection-points-toggle" type="checkbox" />
+        <span>Pontos de conexao</span>
+      </label>
       <details class="debug-water-colors">
         <summary>Cores da agua</summary>
         <div class="debug-color-grid">
@@ -1475,6 +1794,9 @@ function setupDebugPanel() {
   const gridToggle = panel.querySelector('.debug-grid-toggle');
   const objectMoveToggle = panel.querySelector('.debug-object-move-toggle');
   const objectResizeToggle = panel.querySelector('.debug-object-resize-toggle');
+  const objectResizeRow = objectResizeToggle.closest('.debug-toggle');
+  const connectionPointsToggle = panel.querySelector('.debug-connection-points-toggle');
+  const connectionPointsRow = panel.querySelector('.debug-connection-points-row');
   const applyObjectsButton = panel.querySelector('.debug-apply-objects');
   const copyObjectsButton = panel.querySelector('.debug-copy-objects');
   const objectOutput = panel.querySelector('.debug-object-output');
@@ -1490,6 +1812,10 @@ function setupDebugPanel() {
   objectMoveToggle.checked = objectEditor.moveEnabled;
   objectResizeToggle.checked = objectEditor.resizeEnabled;
   objectResizeToggle.disabled = !objectEditor.moveEnabled;
+  connectionPointsToggle.checked = objectEditor.connectionPointsEnabled;
+  connectionPointsToggle.disabled = !objectEditor.moveEnabled;
+  objectResizeRow.hidden = !objectEditor.moveEnabled;
+  connectionPointsRow.hidden = !objectEditor.moveEnabled;
   syncWaterColorInputs();
   objectOutput.value = objectEditor.getExportText();
   setPanelOpen(debugState.panelOpen);
@@ -1516,10 +1842,15 @@ function setupDebugPanel() {
     const enabled = objectMoveToggle.checked;
     objectEditor.setMoveEnabled(enabled);
     objectResizeToggle.disabled = !enabled;
+    connectionPointsToggle.disabled = !enabled;
+    objectResizeRow.hidden = !enabled;
+    connectionPointsRow.hidden = !enabled;
 
     if (!enabled) {
       objectResizeToggle.checked = false;
+      connectionPointsToggle.checked = false;
       objectEditor.setResizeEnabled(false);
+      objectEditor.setConnectionPointsEnabled(false);
     }
 
     objectOutput.value = objectEditor.getExportText();
@@ -1527,6 +1858,10 @@ function setupDebugPanel() {
 
   objectResizeToggle.addEventListener('change', () => {
     objectEditor.setResizeEnabled(objectResizeToggle.checked);
+  });
+
+  connectionPointsToggle.addEventListener('change', () => {
+    objectEditor.setConnectionPointsEnabled(connectionPointsToggle.checked);
   });
 
   applyObjectsButton.addEventListener('click', () => {
@@ -1598,6 +1933,10 @@ function setupDebugPanel() {
     button.hidden = isOpen;
   }
 
+  window.updateDebugObjectOutput = () => {
+    objectOutput.value = objectEditor.getExportText();
+  };
+
   function positionPanel(node) {
     const width = 320;
     const height = 260;
@@ -1623,6 +1962,10 @@ function setupDebugPanel() {
 
 function updateDebugCameraInfo() {
   window.updateDebugCameraInfo?.();
+}
+
+function updateDebugObjectOutput() {
+  window.updateDebugObjectOutput?.();
 }
 
 function setupKeyboardCameraPan() {
