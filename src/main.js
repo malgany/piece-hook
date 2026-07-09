@@ -5,8 +5,20 @@ import './styles.css';
 const app = document.querySelector('#app');
 const isLocalDebug = import.meta.env.DEV || ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
 const debugStorageKey = 'futebol-embaixadinha:debug';
-const debugObjectsVersion = 13;
+const debugObjectsVersion = 16;
 const debugWaterColorsVersion = 2;
+const debugAnimationVersion = 1;
+const defaultDebugLayerOrder = [
+  'barco1',
+  'fisherArm',
+  'fishingRod',
+  'fisherHead',
+  'fisherBody',
+  'fisherBackArm',
+  'barco2',
+  'backgroundRidge',
+  'backgroundSky',
+];
 const waterColorDefaults = {
   surfaceDeep: '#0b8eb8',
   surfaceLight: '#7ee8ff',
@@ -25,15 +37,15 @@ const scene = new THREE.Scene();
 const textureLoader = new THREE.TextureLoader();
 const skyTexture = textureLoader.load('/assets/sunset-sky.webp');
 skyTexture.colorSpace = THREE.SRGBColorSpace;
-scene.background = skyTexture;
+scene.background = new THREE.Color(0xb7c2c6);
 
 const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 0.1, 100);
 const cameraPosition = new THREE.Vector3(0.51, 1.7, 10.67);
 const cameraTarget = new THREE.Vector3(0, -0.13, 0);
 const cameraOffset = new THREE.Vector3().subVectors(cameraPosition, cameraTarget);
-let useSavedCamera = Boolean(debugState.camera);
+let useSavedCamera = false;
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: isLocalDebug });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -47,7 +59,7 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.enablePan = false;
 controls.minDistance = 2.5;
-controls.maxDistance = 32;
+controls.maxDistance = 44.8;
 controls.maxPolarAngle = Math.PI * 0.48;
 controls.target.copy(cameraTarget);
 
@@ -56,21 +68,29 @@ const cameraMove = new THREE.Vector3();
 const cameraForward = new THREE.Vector3();
 const cameraRight = new THREE.Vector3();
 const cameraUp = new THREE.Vector3();
-let cameraSaveTimer = 0;
-let objectSaveTimer = 0;
+let selectionFlash = null;
+const debugAnimationPlayback = {
+  animationId: null,
+  playing: false,
+  segmentIndex: 0,
+  segmentElapsed: 0,
+};
 
 const platform = new THREE.Group();
 scene.add(platform);
 
-const gridColumns = 20;
+const gridColumns = 30;
 const gridRows = 10;
-const heightCells = 12;
+const heightCells = 10;
 const cellSize = 0.84;
 const platformWidth = cellSize * gridColumns;
 const platformDepth = cellSize * gridRows;
 const platformHeight = cellSize * heightCells;
 const topY = 0;
 const bottomY = -platformHeight;
+
+const water3dLayer = new THREE.Group();
+platform.add(water3dLayer);
 
 const waterVolumeGeometry = new THREE.BoxGeometry(platformWidth, platformHeight, platformDepth);
 const baseMaterial = makeWaterVolumeMaterial(platformDepth, platformHeight);
@@ -79,15 +99,19 @@ base.position.y = -platformHeight / 2;
 base.renderOrder = 1.8;
 base.castShadow = true;
 base.receiveShadow = true;
-platform.add(base);
+water3dLayer.add(base);
 
 const underwaterCurtain = new THREE.Mesh(
   new THREE.PlaneGeometry(platformWidth * 1.04, platformHeight * 1.04, 80, 36),
   makeUnderwaterCurtainMaterial(platformHeight)
 );
-underwaterCurtain.position.set(0, -platformHeight / 2, -platformDepth / 2 - 0.012);
+underwaterCurtain.position.set(
+  0,
+  -platformHeight / 2 - cellSize * 0.42,
+  -platformDepth / 2 - 0.012
+);
 underwaterCurtain.renderOrder = 1.6;
-platform.add(underwaterCurtain);
+water3dLayer.add(underwaterCurtain);
 
 const waterTopMaterial = makeWaterTopMaterial();
 const waterTop = new THREE.Mesh(
@@ -97,7 +121,7 @@ const waterTop = new THREE.Mesh(
 waterTop.rotation.x = -Math.PI / 2;
 waterTop.position.y = topY + 0.025;
 waterTop.renderOrder = 2;
-platform.add(waterTop);
+water3dLayer.add(waterTop);
 
 const waterEdgeFoamMaterial = makeWaterEdgeFoamMaterial();
 const waterEdgeFoam = new THREE.Mesh(
@@ -106,7 +130,34 @@ const waterEdgeFoam = new THREE.Mesh(
 );
 waterEdgeFoam.position.set(0, topY + 0.035, platformDepth / 2 + 0.018);
 waterEdgeFoam.renderOrder = 5;
-platform.add(waterEdgeFoam);
+water3dLayer.add(waterEdgeFoam);
+
+skyTexture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+skyTexture.minFilter = THREE.LinearMipmapLinearFilter;
+skyTexture.magFilter = THREE.LinearFilter;
+
+const backgroundSkyWidth = platformWidth * 1.45;
+const backgroundSkyHeight = backgroundSkyWidth * (1081 / 1920);
+const backgroundSky = new THREE.Mesh(
+  new THREE.PlaneGeometry(backgroundSkyWidth, backgroundSkyHeight, 1, 1),
+  new THREE.MeshBasicMaterial({
+    map: skyTexture,
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    side: THREE.DoubleSide,
+  })
+);
+const backgroundSkyTransform = getSavedObjectTransform('backgroundSky', {
+  x: -0.0193,
+  y: 1.5553,
+  z: -4.7935,
+  scale: 0.6974,
+  rotationZ: 0,
+});
+applyBackgroundSkyVisualTransform();
+backgroundSky.renderOrder = 1.2;
+platform.add(backgroundSky);
 
 const ridgeTexture = textureLoader.load('/assets/background-ridge.webp');
 ridgeTexture.colorSpace = THREE.SRGBColorSpace;
@@ -123,14 +174,15 @@ const backgroundRidge = new THREE.Mesh(
     transparent: true,
     alphaTest: 0.03,
     depthWrite: false,
+    depthTest: false,
     side: THREE.DoubleSide,
   })
 );
 const ridgeTransform = getSavedObjectTransform('backgroundRidge', {
-  x: 0.6898,
-  y: 1.8758,
-  z: -4.4907,
-  scale: 1.0729,
+  x: -0.0816,
+  y: 2.3887,
+  z: -4.5778,
+  scale: 0.8839,
   rotationZ: 0,
 });
 applyRidgeVisualTransform();
@@ -148,9 +200,14 @@ const boatGeometry = new THREE.PlaneGeometry(boatWidth, boatHeight, 1, 1);
 const boatBackGeometry = new THREE.PlaneGeometry(boatBackWidth, boatBackHeight, 1, 1);
 const boatBack = new THREE.Mesh(boatBackGeometry, makeBoatMaterial(boatBackTexture));
 const boatFront = new THREE.Mesh(boatGeometry, makeBoatMaterial(boatFrontTexture));
+const boatFrontWaterTint = new THREE.Mesh(
+  boatGeometry,
+  makeSubmergedBoatMaterial(boatFrontTexture, topY + 0.025)
+);
 boatBack.renderOrder = 4.6;
 boatFront.renderOrder = 6;
-platform.add(boatBack, boatFront);
+boatFrontWaterTint.renderOrder = 6.2;
+platform.add(boatBack, boatFront, boatFrontWaterTint);
 const boatFrontTransform = getSavedObjectTransform('barco1', {
   x: 0.8464,
   y: 0.2685,
@@ -180,6 +237,7 @@ applyBoatVisualTransform(0, 0);
 
 const fisherBodyTexture = loadCharacterTexture('/assets/character/body.png');
 const fisherHeadTexture = loadCharacterTexture('/assets/character/head.png');
+const fisherHeadEffortTexture = loadCharacterTexture('/assets/character/head-effort.png');
 const fisherArmTexture = loadCharacterTexture('/assets/character/arm.png');
 const fisherBackArmTexture = loadCharacterTexture('/assets/character/arm-back.png');
 const fisherBodyHeight = 1.32;
@@ -194,10 +252,12 @@ const fisherBody = makeCharacterPart(fisherBodyTexture, fisherBodyWidth, fisherB
 const fisherHead = makeCharacterPart(fisherHeadTexture, fisherHeadWidth, fisherHeadHeight, 5.25);
 const fisherArm = makeCharacterPart(fisherArmTexture, fisherArmWidth, fisherArmHeight, 5.35);
 const fisherBackArm = makeCharacterPart(fisherBackArmTexture, fisherBackArmWidth, fisherBackArmHeight, 4.9);
+const fishingRod = makeFishingRod();
 const fisherRig = new THREE.Group();
 const fisherHeadPivot = new THREE.Group();
 const fisherArmPivot = new THREE.Group();
 const fisherBackArmPivot = new THREE.Group();
+const fishingRodPivot = new THREE.Group();
 const fisherAnimationState = {
   bodyTilt: 0,
   headTilt: 0,
@@ -206,9 +266,9 @@ const fisherAnimationState = {
   backArmSwing: 0,
 };
 const fisherBodyTransform = getSavedObjectTransform('fisherBody', {
-  x: 0.035,
-  y: 0.6018,
-  z: 2.687,
+  x: -0.6123,
+  y: 0.2515,
+  z: -0.1792,
   scale: 0.82,
   rotationZ: 0,
   anchorX: -0.4514,
@@ -245,8 +305,19 @@ const fisherBackArmTransform = getSavedObjectTransform('fisherBackArm', {
   anchorY: 0.1797,
   anchorZ: 0.0153,
 });
+const fishingRodTransform = getSavedObjectTransform('fishingRod', {
+  x: -0.5323,
+  y: -0.4992,
+  z: 0.1531,
+  scale: 1,
+  rotationZ: -0.0523,
+  anchorX: -0.5513,
+  anchorY: -0.3589,
+  anchorZ: 0.1348,
+});
 fisherBackArmPivot.add(fisherBackArm);
-fisherArmPivot.add(fisherArm);
+fishingRodPivot.add(fishingRod);
+fisherArmPivot.add(fishingRodPivot, fisherArm);
 fisherHeadPivot.add(fisherHead);
 fisherRig.add(fisherBackArmPivot, fisherBody, fisherHeadPivot, fisherArmPivot);
 platform.add(fisherRig);
@@ -259,6 +330,7 @@ const editableObjects = [
     transform: boatBackTransform,
     width: boatBackWidth,
     height: boatBackHeight,
+    thumbnail: '/assets/debug-thumbs/barco2.webp',
     apply: applyBoatBackVisualTransform,
   },
   {
@@ -267,6 +339,7 @@ const editableObjects = [
     transform: boatFrontTransform,
     width: boatWidth,
     height: boatHeight,
+    thumbnail: '/assets/debug-thumbs/barco1.webp',
     apply: applyBoatFrontVisualTransform,
   },
   {
@@ -277,15 +350,19 @@ const editableObjects = [
     width: fisherBackArmWidth,
     height: fisherBackArmHeight,
     dragMode: 'rotate',
+    thumbnail: '/assets/debug-thumbs/fisher-back-arm.webp',
     apply: applyFisherBackArmVisualTransform,
   },
   {
     id: 'fisherBody',
     mesh: fisherBody,
+    pivot: fisherRig,
     connectionParent: boatFront,
     transform: fisherBodyTransform,
     width: fisherBodyWidth,
     height: fisherBodyHeight,
+    dragMode: 'rotate',
+    thumbnail: '/assets/debug-thumbs/fisher-body.webp',
     apply: applyFisherBodyVisualTransform,
   },
   {
@@ -296,7 +373,19 @@ const editableObjects = [
     width: fisherArmWidth,
     height: fisherArmHeight,
     dragMode: 'rotate',
+    thumbnail: '/assets/debug-thumbs/fisher-arm.webp',
     apply: applyFisherArmVisualTransform,
+  },
+  {
+    id: 'fishingRod',
+    mesh: fishingRod,
+    pivot: fishingRodPivot,
+    connectionParent: fisherArmPivot,
+    transform: fishingRodTransform,
+    width: 2.55,
+    height: 1.85,
+    dragMode: 'rotate',
+    apply: applyFishingRodVisualTransform,
   },
   {
     id: 'fisherHead',
@@ -306,7 +395,22 @@ const editableObjects = [
     width: fisherHeadWidth,
     height: fisherHeadHeight,
     dragMode: 'rotate',
+    thumbnail: '/assets/debug-thumbs/fisher-head.webp',
+    variantIndex: 0,
+    variants: [
+      { label: '1', texture: fisherHeadTexture },
+      { label: '2', texture: fisherHeadEffortTexture },
+    ],
     apply: applyFisherHeadVisualTransform,
+  },
+  {
+    id: 'backgroundSky',
+    mesh: backgroundSky,
+    transform: backgroundSkyTransform,
+    width: backgroundSkyWidth,
+    height: backgroundSkyHeight,
+    thumbnail: '/assets/debug-thumbs/background-sky.webp',
+    apply: applyBackgroundSkyVisualTransform,
   },
   {
     id: 'backgroundRidge',
@@ -314,9 +418,12 @@ const editableObjects = [
     transform: ridgeTransform,
     width: ridgeWidth,
     height: ridgeHeight,
+    thumbnail: '/assets/debug-thumbs/background-ridge.webp',
     apply: applyRidgeVisualTransform,
   },
 ];
+const debugLayerObjects = [...editableObjects];
+applyDebugLayerOrder(defaultDebugLayerOrder);
 const objectEditor = createObjectEditor();
 
 const edgeMaterial = new THREE.LineBasicMaterial({
@@ -361,10 +468,6 @@ scene.add(keyLight);
 const fillLight = new THREE.DirectionalLight(0xffb15f, 0.8);
 fillLight.position.set(-5, 3, -2);
 scene.add(fillLight);
-
-if (useSavedCamera) {
-  restoreCamera(debugState.camera);
-}
 
 if (isLocalDebug) {
   setupDebugPanel();
@@ -468,6 +571,7 @@ function makeWaterVolumeMaterial(depth, height) {
 
 function makeUnderwaterCurtainMaterial(height) {
   return new THREE.ShaderMaterial({
+    transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
     uniforms: {
@@ -568,7 +672,54 @@ function makeBoatMaterial(texture) {
     transparent: true,
     side: THREE.DoubleSide,
     alphaTest: 0.08,
-    depthWrite: true,
+    depthWrite: false,
+    depthTest: false,
+  });
+}
+
+function makeSubmergedBoatMaterial(texture, waterLevel) {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uMap: { value: texture },
+      uWaterLevel: { value: waterLevel },
+      uWaterTint: { value: new THREE.Color(waterColors.volumeNear) },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPosition;
+
+      void main() {
+        vUv = uv;
+        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+        vWorldPosition = worldPosition.xyz;
+        gl_Position = projectionMatrix * viewMatrix * worldPosition;
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uMap;
+      uniform float uWaterLevel;
+      uniform vec3 uWaterTint;
+      varying vec2 vUv;
+      varying vec3 vWorldPosition;
+
+      void main() {
+        if (vWorldPosition.y > uWaterLevel) {
+          discard;
+        }
+
+        vec4 boatColor = texture2D(uMap, vUv);
+        if (boatColor.a < 0.08) {
+          discard;
+        }
+
+        vec3 submergedColor = mix(boatColor.rgb, uWaterTint, 0.48);
+        gl_FragColor = vec4(submergedColor, boatColor.a * 0.52);
+      }
+    `,
   });
 }
 
@@ -584,10 +735,47 @@ function makeCharacterPart(texture, width, height, renderOrder) {
       transparent: true,
       alphaTest: 0.04,
       depthWrite: false,
+      depthTest: false,
       side: THREE.DoubleSide,
     })
   );
   mesh.renderOrder = renderOrder;
+  return mesh;
+}
+
+function makeFishingRod() {
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(-0.16, 0.34, -0.01),
+    new THREE.Vector3(-0.52, 0.72, -0.025),
+    new THREE.Vector3(-1.08, 0.98, -0.045),
+    new THREE.Vector3(-1.78, 1.08, -0.06),
+  ]);
+  const geometry = new THREE.TubeGeometry(curve, 40, 0.018, 8, false);
+  const material = new THREE.MeshBasicMaterial({
+    color: 0x4a0d09,
+    transparent: true,
+    opacity: 0.98,
+    depthWrite: false,
+    depthTest: false,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.renderOrder = 5.32;
+
+  const grip = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.026, 0.03, 0.28, 10),
+    new THREE.MeshBasicMaterial({
+      color: 0x24100b,
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+    })
+  );
+  grip.rotation.z = -0.18;
+  grip.position.set(-0.03, 0.11, 0);
+  grip.renderOrder = 5.33;
+  mesh.add(grip);
+
   return mesh;
 }
 
@@ -739,12 +927,17 @@ function animate() {
 
   waterTopMaterial.uniforms.uTime.value = clock.elapsedTime;
   waterEdgeFoamMaterial.uniforms.uTime.value = clock.elapsedTime;
-  updateBoatBob(clock.elapsedTime);
-  updateFisherCharacter(clock.elapsedTime);
-  updateKeyboardCameraPan(delta);
+  if (debugAnimationPlayback.playing) {
+    updateDebugAnimationPlayback(delta);
+  } else {
+    updateBoatBob(clock.elapsedTime);
+    updateFisherCharacter(clock.elapsedTime);
+    updateKeyboardCameraPan(delta);
+  }
   controls.update();
   updateDebugCameraInfo();
   updateObjectEditorOverlay();
+  updateSelectionFlash(clock.elapsedTime);
   renderer.render(scene, camera);
   requestAnimationFrame(animate);
 }
@@ -767,6 +960,86 @@ function updateFisherCharacter(time) {
   applyFisherVisualTransform(bodyTilt, headTilt, armSwing, backArmSwing);
 }
 
+function startDebugAnimationPlayback(animation) {
+  if (!animation?.snapshots?.length) {
+    return false;
+  }
+
+  stopDebugAnimationPlayback(false);
+  debugAnimationPlayback.animationId = animation.id;
+  debugAnimationPlayback.playing = animation.snapshots.length > 1;
+  debugAnimationPlayback.segmentIndex = 0;
+  debugAnimationPlayback.segmentElapsed = 0;
+  controls.enabled = false;
+  applyDebugSceneState(animation.snapshots[0].state);
+
+  if (!debugAnimationPlayback.playing) {
+    controls.enabled = true;
+  }
+
+  window.syncDebugAnimationPlayback?.();
+  return true;
+}
+
+function stopDebugAnimationPlayback(applyCurrentState = true) {
+  if (applyCurrentState && debugAnimationPlayback.playing) {
+    const animation = getDebugAnimationById(debugAnimationPlayback.animationId);
+    const snapshot = animation?.snapshots?.[debugAnimationPlayback.segmentIndex];
+    applyDebugSceneState(snapshot?.state);
+  }
+
+  debugAnimationPlayback.animationId = null;
+  debugAnimationPlayback.playing = false;
+  debugAnimationPlayback.segmentIndex = 0;
+  debugAnimationPlayback.segmentElapsed = 0;
+  controls.enabled = true;
+  window.syncDebugAnimationPlayback?.();
+}
+
+function updateDebugAnimationPlayback(delta) {
+  const animation = getDebugAnimationById(debugAnimationPlayback.animationId);
+  const snapshots = animation?.snapshots || [];
+
+  if (!animation || snapshots.length < 2) {
+    stopDebugAnimationPlayback(false);
+    return;
+  }
+
+  const currentSnapshot = snapshots[debugAnimationPlayback.segmentIndex];
+  const nextSnapshot = snapshots[debugAnimationPlayback.segmentIndex + 1];
+
+  if (!currentSnapshot || !nextSnapshot) {
+    applyDebugSceneState(snapshots[snapshots.length - 1]?.state);
+    stopDebugAnimationPlayback(false);
+    return;
+  }
+
+  const duration = normalizeSnapshotDuration(currentSnapshot.duration);
+  debugAnimationPlayback.segmentElapsed += delta;
+
+  if (debugAnimationPlayback.segmentElapsed >= duration) {
+    debugAnimationPlayback.segmentIndex += 1;
+    debugAnimationPlayback.segmentElapsed = 0;
+
+    if (debugAnimationPlayback.segmentIndex >= snapshots.length - 1) {
+      applyDebugSceneState(snapshots[snapshots.length - 1].state);
+      stopDebugAnimationPlayback(false);
+      return;
+    }
+  }
+
+  const fromSnapshot = snapshots[debugAnimationPlayback.segmentIndex];
+  const toSnapshot = snapshots[debugAnimationPlayback.segmentIndex + 1];
+  const segmentDuration = normalizeSnapshotDuration(fromSnapshot.duration);
+  const progress = debugAnimationPlayback.segmentElapsed / segmentDuration;
+  applyDebugSceneState(interpolateDebugSceneState(fromSnapshot.state, toSnapshot.state, progress));
+  window.syncDebugAnimationPlayback?.();
+}
+
+function getDebugAnimationById(id) {
+  return debugState.animations?.find((animation) => animation.id === id) || null;
+}
+
 function applyBoatVisualTransform(bob, tilt) {
   applyBoatFrontVisualTransform(bob, tilt);
   applyBoatBackVisualTransform(bob * 0.75, tilt);
@@ -777,6 +1050,10 @@ function applyBoatFrontVisualTransform(bob = 0, tilt = 0) {
   boatFront.position.set(boatFrontTransform.x, boatFrontTransform.y + bob, boatFrontTransform.z);
   boatFront.rotation.z = boatFrontTransform.rotationZ + tilt;
   boatFront.scale.setScalar(scale);
+
+  boatFrontWaterTint.position.copy(boatFront.position);
+  boatFrontWaterTint.rotation.copy(boatFront.rotation);
+  boatFrontWaterTint.scale.copy(boatFront.scale);
 
   boatFoam.position.set(
     boatFrontTransform.x + boatFoamOffset.x * scale,
@@ -804,14 +1081,19 @@ function applyFisherVisualTransform(bodyTilt, headTilt, armSwing, backArmSwing) 
   applyFisherHeadVisualTransform();
   applyFisherArmVisualTransform();
   applyFisherBackArmVisualTransform();
+  applyFishingRodVisualTransform();
 }
 
 function applyFisherBodyVisualTransform(rotationOffset = fisherAnimationState.bodyTilt) {
-  fisherRig.position.set(fisherBodyTransform.x, fisherBodyTransform.y, fisherBodyTransform.z);
-  fisherRig.rotation.z = fisherBodyTransform.rotationZ + rotationOffset;
+  const anchor = getTransformAnchor(fisherBodyTransform);
+  const visualOffset = getFisherBodyVisualOffset();
+  boatFront.updateMatrixWorld(true);
+
+  fisherRig.position.copy(boatFront.localToWorld(anchor.clone()));
+  fisherRig.rotation.z = boatFront.rotation.z + fisherBodyTransform.rotationZ + rotationOffset;
   fisherRig.scale.setScalar(fisherBodyTransform.scale);
 
-  fisherBody.position.set(0, 0, 0);
+  fisherBody.position.copy(visualOffset);
   fisherBody.rotation.z = 0;
   fisherBody.scale.setScalar(1);
 }
@@ -826,7 +1108,8 @@ function applyFisherHeadVisualTransform(
     fisherHeadTransform,
     getTransformAnchor(fisherHeadTransform),
     rotationOffset,
-    yOffset
+    yOffset,
+    getFisherBodyVisualOffset()
   );
 }
 
@@ -836,7 +1119,18 @@ function applyFisherArmVisualTransform(rotationOffset = fisherAnimationState.arm
     fisherArm,
     fisherArmTransform,
     getTransformAnchor(fisherArmTransform),
-    rotationOffset
+    rotationOffset,
+    0,
+    getFisherBodyVisualOffset()
+  );
+}
+
+function applyFishingRodVisualTransform() {
+  applyAnchoredPartVisualTransform(
+    fishingRodPivot,
+    fishingRod,
+    fishingRodTransform,
+    getTransformAnchor(fishingRodTransform)
   );
 }
 
@@ -846,7 +1140,9 @@ function applyFisherBackArmVisualTransform(rotationOffset = fisherAnimationState
     fisherBackArm,
     fisherBackArmTransform,
     getTransformAnchor(fisherBackArmTransform),
-    rotationOffset
+    rotationOffset,
+    0,
+    getFisherBodyVisualOffset()
   );
 }
 
@@ -854,14 +1150,40 @@ function getTransformAnchor(transform) {
   return new THREE.Vector3(transform.anchorX || 0, transform.anchorY || 0, transform.anchorZ || 0);
 }
 
-function applyAnchoredPartVisualTransform(pivot, mesh, transform, anchor, rotationOffset = 0, yOffset = 0) {
-  pivot.position.set(anchor.x, anchor.y + yOffset, anchor.z);
+function getFisherBodyRigScale() {
+  return fisherBodyTransform.scale / boatFrontTransform.scale;
+}
+
+function getFisherBodyVisualOffset() {
+  return new THREE.Vector3(
+    fisherBodyTransform.x - fisherBodyTransform.anchorX,
+    fisherBodyTransform.y - fisherBodyTransform.anchorY,
+    fisherBodyTransform.z - fisherBodyTransform.anchorZ
+  ).divideScalar(getFisherBodyRigScale());
+}
+
+function applyAnchoredPartVisualTransform(
+  pivot,
+  mesh,
+  transform,
+  anchor,
+  rotationOffset = 0,
+  yOffset = 0,
+  originOffset = new THREE.Vector3()
+) {
+  pivot.position.set(originOffset.x + anchor.x, originOffset.y + anchor.y + yOffset, originOffset.z + anchor.z);
   pivot.rotation.z = transform.rotationZ + rotationOffset;
   pivot.scale.setScalar(transform.scale);
 
   mesh.position.set(transform.x - anchor.x, transform.y - anchor.y, transform.z - anchor.z);
   mesh.rotation.z = 0;
   mesh.scale.setScalar(1);
+}
+
+function applyBackgroundSkyVisualTransform() {
+  backgroundSky.position.set(backgroundSkyTransform.x, backgroundSkyTransform.y, backgroundSkyTransform.z);
+  backgroundSky.rotation.z = backgroundSkyTransform.rotationZ;
+  backgroundSky.scale.setScalar(backgroundSkyTransform.scale);
 }
 
 function applyRidgeVisualTransform() {
@@ -881,6 +1203,10 @@ function loadDebugState() {
     objectsVersion: debugObjectsVersion,
     waterColors: waterColorDefaults,
     waterColorsVersion: debugWaterColorsVersion,
+    animations: [],
+    animationVersion: debugAnimationVersion,
+    activeAnimationId: null,
+    activeDebugTab: 'tools',
     panelOpen: false,
     panelX: null,
     panelY: null,
@@ -894,10 +1220,19 @@ function loadDebugState() {
   try {
     const saved = JSON.parse(window.localStorage.getItem(debugStorageKey) || '{}');
     const nextState = { ...defaults, ...saved };
+    nextState.objects = {};
+    nextState.objectsVersion = debugObjectsVersion;
+    nextState.camera = null;
+    nextState.animations = normalizeDebugAnimations(saved.animations);
+    nextState.animationVersion = debugAnimationVersion;
+    nextState.activeAnimationId = nextState.animations.some((animation) => animation.id === saved.activeAnimationId)
+      ? saved.activeAnimationId
+      : nextState.animations[0]?.id || null;
+    nextState.activeDebugTab = ['tools', 'layers', 'animation'].includes(saved.activeDebugTab)
+      ? saved.activeDebugTab
+      : 'tools';
 
-    if (saved.objectsVersion !== debugObjectsVersion) {
-      nextState.objects = {};
-      nextState.objectsVersion = debugObjectsVersion;
+    if (saved.camera || saved.objectsVersion !== debugObjectsVersion || Object.keys(saved.objects || {}).length) {
       window.localStorage.setItem(debugStorageKey, JSON.stringify(nextState));
     }
 
@@ -920,6 +1255,52 @@ function saveDebugState(nextState) {
 
   Object.assign(debugState, nextState);
   window.localStorage.setItem(debugStorageKey, JSON.stringify(debugState));
+}
+
+function normalizeDebugAnimations(value) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value
+    .map((animation, index) => normalizeDebugAnimation(animation, index))
+    .filter(Boolean);
+}
+
+function normalizeDebugAnimation(animation, index) {
+  if (!animation || typeof animation !== 'object') {
+    return null;
+  }
+
+  return {
+    id: typeof animation.id === 'string' && animation.id ? animation.id : createDebugId('animation'),
+    name: typeof animation.name === 'string' && animation.name.trim() ? animation.name.trim() : `Animation ${index + 1}`,
+    snapshots: Array.isArray(animation.snapshots)
+      ? animation.snapshots.map((snapshot, snapshotIndex) => normalizeDebugSnapshot(snapshot, snapshotIndex)).filter(Boolean)
+      : [],
+  };
+}
+
+function normalizeDebugSnapshot(snapshot, index) {
+  if (!snapshot || typeof snapshot !== 'object') {
+    return null;
+  }
+
+  return {
+    id: typeof snapshot.id === 'string' && snapshot.id ? snapshot.id : createDebugId('snapshot'),
+    label: typeof snapshot.label === 'string' && snapshot.label ? snapshot.label : `${index + 1}`,
+    duration: normalizeSnapshotDuration(snapshot.duration),
+    thumbnail: typeof snapshot.thumbnail === 'string' ? snapshot.thumbnail : '',
+    state: snapshot.state && typeof snapshot.state === 'object' ? snapshot.state : null,
+  };
+}
+
+function normalizeSnapshotDuration(value) {
+  return Number.isFinite(value) ? THREE.MathUtils.clamp(value, 0.05, 60) : 1;
+}
+
+function createDebugId(prefix) {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function normalizeWaterColors(value = {}) {
@@ -950,6 +1331,7 @@ function applyWaterColors(nextColors = waterColors) {
   underwaterCurtain.material.uniforms.uDeepColor.value.set(waterColors.curtainDeep);
   waterEdgeFoamMaterial.uniforms.uFoamColor.value.set(waterColors.foam);
   waterEdgeFoamMaterial.uniforms.uSoftColor.value.set(waterColors.surfaceLight);
+  boatFrontWaterTint.material.uniforms.uWaterTint.value.set(waterColors.volumeNear);
 
   return normalized;
 }
@@ -961,8 +1343,7 @@ function saveWaterColors(nextColors) {
 }
 
 function getSavedObjectTransform(id, defaults) {
-  const saved = debugState.objects?.[id] || {};
-  return normalizeObjectTransform({ ...defaults, ...saved }, defaults);
+  return normalizeObjectTransform(defaults, defaults);
 }
 
 function normalizeObjectTransform(value, defaults) {
@@ -989,20 +1370,9 @@ function saveObjectTransformsSoon() {
   }
 
   updateDebugObjectOutput();
-  window.clearTimeout(objectSaveTimer);
-  objectSaveTimer = window.setTimeout(() => {
-    saveObjectTransforms();
-  }, 180);
 }
 
 function saveObjectTransforms() {
-  const objects = { ...(debugState.objects || {}) };
-
-  editableObjects.forEach((editableObject) => {
-    objects[editableObject.id] = serializeObjectTransform(editableObject.transform);
-  });
-
-  saveDebugState({ objects });
   updateDebugObjectOutput();
 }
 
@@ -1028,17 +1398,6 @@ function roundTransformValue(value) {
   return Number(value.toFixed(4));
 }
 
-function scheduleCameraSave() {
-  if (!isLocalDebug) {
-    return;
-  }
-
-  window.clearTimeout(cameraSaveTimer);
-  cameraSaveTimer = window.setTimeout(() => {
-    saveDebugState({ camera: serializeCamera() });
-  }, 250);
-}
-
 function serializeCamera() {
   return {
     position: camera.position.toArray(),
@@ -1060,6 +1419,174 @@ function restoreCamera(savedCamera) {
   controls.update();
 }
 
+function captureDebugSceneState() {
+  return {
+    version: 1,
+    camera: serializeCamera(),
+    waterColors: { ...waterColors },
+    layers: getDebugLayerObjects().map((editableObject) => editableObject.id),
+    objects: Object.fromEntries(
+      editableObjects.map((editableObject) => [
+        editableObject.id,
+        serializeObjectTransform(editableObject.transform),
+      ])
+    ),
+    variants: Object.fromEntries(
+      editableObjects
+        .filter(hasObjectVariants)
+        .map((editableObject) => [editableObject.id, editableObject.variantIndex || 0])
+    ),
+  };
+}
+
+function makeDebugSnapshotThumbnail() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 160;
+  canvas.height = Math.max(1, Math.round((renderer.domElement.height / renderer.domElement.width) * canvas.width));
+  const context = canvas.getContext('2d');
+
+  if (!context) {
+    return '';
+  }
+
+  context.drawImage(renderer.domElement, 0, 0, canvas.width, canvas.height);
+
+  try {
+    return canvas.toDataURL('image/webp', 0.55);
+  } catch {
+    try {
+      return canvas.toDataURL('image/png');
+    } catch {
+      return '';
+    }
+  }
+}
+
+function applyDebugSceneState(state) {
+  if (!state) {
+    return;
+  }
+
+  applyDebugObjectState(state.objects || {});
+  applyDebugVariantState(state.variants || {});
+  applyDebugLayerOrder(state.layers || []);
+  applyWaterColors(state.waterColors || waterColors);
+
+  if (state.camera) {
+    useSavedCamera = true;
+    restoreCamera(state.camera);
+  }
+
+  applyStaticDebugObjectVisuals();
+  updateDebugObjectOutput();
+  updateObjectEditorOverlay();
+}
+
+function applyDebugVariantState(variants) {
+  editableObjects.forEach((editableObject) => {
+    if (!hasObjectVariants(editableObject)) {
+      return;
+    }
+
+    const nextIndex = Number.isFinite(variants[editableObject.id]) ? variants[editableObject.id] : 0;
+    applyObjectVariant(editableObject, nextIndex);
+  });
+}
+
+function applyDebugObjectState(objects) {
+  editableObjects.forEach((editableObject) => {
+    const savedTransform = objects[editableObject.id];
+
+    if (!savedTransform) {
+      return;
+    }
+
+    Object.assign(
+      editableObject.transform,
+      normalizeObjectTransform({ ...editableObject.transform, ...savedTransform }, editableObject.transform)
+    );
+  });
+}
+
+function applyStaticDebugObjectVisuals() {
+  fisherAnimationState.bodyTilt = 0;
+  fisherAnimationState.headTilt = 0;
+  fisherAnimationState.headBob = 0;
+  fisherAnimationState.armSwing = 0;
+  fisherAnimationState.backArmSwing = 0;
+
+  applyBoatBackVisualTransform(0, 0);
+  applyBoatFrontVisualTransform(0, 0);
+  applyFisherBodyVisualTransform(0);
+  applyFisherHeadVisualTransform(0, 0);
+  applyFisherArmVisualTransform(0);
+  applyFisherBackArmVisualTransform(0);
+  applyFishingRodVisualTransform();
+  applyBackgroundSkyVisualTransform();
+  applyRidgeVisualTransform();
+}
+
+function interpolateDebugSceneState(fromState, toState, progress) {
+  const t = THREE.MathUtils.smoothstep(THREE.MathUtils.clamp(progress, 0, 1), 0, 1);
+  const objects = {};
+
+  editableObjects.forEach((editableObject) => {
+    objects[editableObject.id] = interpolateDebugTransform(
+      fromState?.objects?.[editableObject.id],
+      toState?.objects?.[editableObject.id],
+      editableObject.transform,
+      t
+    );
+  });
+
+  return {
+    version: 1,
+    camera: interpolateDebugCamera(fromState?.camera, toState?.camera, t),
+    waterColors: interpolateDebugWaterColors(fromState?.waterColors, toState?.waterColors, t),
+    layers: t < 0.5 ? fromState?.layers || [] : toState?.layers || [],
+    objects,
+    variants: t < 0.5 ? fromState?.variants || {} : toState?.variants || {},
+  };
+}
+
+function interpolateDebugTransform(fromTransform, toTransform, defaults, t) {
+  const from = normalizeObjectTransform({ ...defaults, ...(fromTransform || {}) }, defaults);
+  const to = normalizeObjectTransform({ ...defaults, ...(toTransform || {}) }, defaults);
+  const result = {};
+
+  Object.keys(from).forEach((key) => {
+    result[key] = roundTransformValue(THREE.MathUtils.lerp(from[key], to[key], t));
+  });
+
+  return result;
+}
+
+function interpolateDebugCamera(fromCamera, toCamera, t) {
+  if (!fromCamera || !toCamera) {
+    return toCamera || fromCamera || serializeCamera();
+  }
+
+  return {
+    position: interpolateDebugArray(fromCamera.position, toCamera.position, t),
+    target: interpolateDebugArray(fromCamera.target, toCamera.target, t),
+    zoom: THREE.MathUtils.lerp(fromCamera.zoom || 1, toCamera.zoom || 1, t),
+  };
+}
+
+function interpolateDebugArray(fromArray = [], toArray = [], t) {
+  return [0, 1, 2].map((index) => THREE.MathUtils.lerp(fromArray[index] || 0, toArray[index] || 0, t));
+}
+
+function interpolateDebugWaterColors(fromColors = waterColors, toColors = waterColors, t) {
+  return Object.fromEntries(
+    Object.keys(waterColorDefaults).map((key) => {
+      const fromColor = new THREE.Color(normalizeHexColor(fromColors[key], waterColorDefaults[key]));
+      const toColor = new THREE.Color(normalizeHexColor(toColors[key], waterColorDefaults[key]));
+      return [key, `#${fromColor.lerp(toColor, t).getHexString()}`];
+    })
+  );
+}
+
 function getCameraDebugInfo() {
   const offset = camera.position.clone().sub(controls.target);
   const spherical = new THREE.Spherical().setFromVector3(offset);
@@ -1076,6 +1603,201 @@ function formatVector(vector) {
   return `${vector.x.toFixed(2)}, ${vector.y.toFixed(2)}, ${vector.z.toFixed(2)}`;
 }
 
+function startSelectionFlash(editableObject) {
+  restoreSelectionFlash();
+
+  if (!editableObject?.mesh) {
+    return;
+  }
+
+  selectionFlash = {
+    editableObject,
+    startTime: clock.elapsedTime,
+    duration: 1.25,
+  };
+}
+
+function updateSelectionFlash(time) {
+  if (!selectionFlash?.editableObject?.mesh) {
+    return;
+  }
+
+  const progress = (time - selectionFlash.startTime) / selectionFlash.duration;
+
+  if (progress >= 1) {
+    restoreSelectionFlash();
+    return;
+  }
+
+  const pulse = Math.max(0, Math.sin(progress * Math.PI * 4));
+  const highlight = new THREE.Color(progress < 0.5 ? 0x8dfff1 : 0xffd36a);
+  tintObjectMaterials(selectionFlash.editableObject.mesh, highlight, pulse * 0.62);
+}
+
+function restoreSelectionFlash() {
+  if (!selectionFlash?.editableObject?.mesh) {
+    selectionFlash = null;
+    return;
+  }
+
+  tintObjectMaterials(selectionFlash.editableObject.mesh, null, 0);
+  selectionFlash = null;
+}
+
+function tintObjectMaterials(object, highlight, intensity) {
+  const materials = Array.isArray(object?.material) ? object.material : [object?.material];
+
+  materials.forEach((material) => {
+    if (!material?.color) {
+      return;
+    }
+
+    if (!material.userData.selectionBaseColor) {
+      material.userData.selectionBaseColor = material.color.clone();
+    }
+
+    if (!highlight || intensity <= 0) {
+      material.color.copy(material.userData.selectionBaseColor);
+      return;
+    }
+
+    material.color.copy(material.userData.selectionBaseColor).lerp(highlight, intensity);
+  });
+}
+
+function getDebugLayerObjects() {
+  return [...debugLayerObjects].sort((a, b) => {
+    const orderDelta = getDebugLayerOrder(b) - getDebugLayerOrder(a);
+    return orderDelta || debugLayerObjects.indexOf(a) - debugLayerObjects.indexOf(b);
+  });
+}
+
+function applyDebugLayerOrder(layerIds) {
+  const requestedLayerIds = Array.isArray(layerIds) && layerIds.length ? layerIds : defaultDebugLayerOrder;
+
+  const currentLayers = getDebugLayerObjects();
+  const orderedObjects = [];
+  const topRenderOrder = 100;
+  const backgroundRenderOrder = 0;
+  const renderOrderStep = 1;
+
+  requestedLayerIds.forEach((id) => {
+    const editableObject = debugLayerObjects.find((object) => object.id === id);
+
+    if (editableObject && !orderedObjects.includes(editableObject)) {
+      orderedObjects.push(editableObject);
+    }
+  });
+
+  currentLayers.forEach((editableObject) => {
+    if (!orderedObjects.includes(editableObject)) {
+      orderedObjects.push(editableObject);
+    }
+  });
+
+  let trailingBackgroundIndex = orderedObjects.length;
+
+  while (
+    trailingBackgroundIndex > 0 &&
+    isDebugBackgroundLayer(orderedObjects[trailingBackgroundIndex - 1])
+  ) {
+    trailingBackgroundIndex -= 1;
+  }
+
+  orderedObjects.forEach((editableObject, index) => {
+    const renderOrder =
+      index >= trailingBackgroundIndex
+        ? backgroundRenderOrder - (index - trailingBackgroundIndex) * renderOrderStep
+        : topRenderOrder - index * renderOrderStep;
+    setDebugLayerOrder(editableObject, renderOrder);
+  });
+}
+
+function isDebugBackgroundLayer(editableObject) {
+  return ['backgroundRidge', 'backgroundSky'].includes(editableObject?.id);
+}
+
+function setDebugLayerOrder(editableObject, renderOrder) {
+  editableObject?.mesh?.traverse?.((node) => {
+    node.renderOrder = renderOrder;
+  });
+
+  if (editableObject?.id === 'barco1') {
+    boatFrontWaterTint.renderOrder = renderOrder + 0.2;
+    boatFoam.renderOrder = renderOrder + 0.4;
+  }
+}
+
+function getDebugLayerOrder(editableObject) {
+  let renderOrder = editableObject?.mesh?.renderOrder || 0;
+
+  editableObject?.mesh?.traverse?.((node) => {
+    renderOrder = Math.max(renderOrder, node.renderOrder || 0);
+  });
+
+  return renderOrder;
+}
+
+function getDebugLayerName(editableObject) {
+  const names = {
+    barco1: 'Boat front',
+    barco2: 'Boat back',
+    fisherArm: 'Fisher arm',
+    fishingRod: 'Fishing rod',
+    fisherHead: 'Fisher head',
+    fisherBody: 'Fisher body',
+    fisherBackArm: 'Fisher back arm',
+    backgroundRidge: 'Mountain ridge',
+    backgroundSky: 'Sunset sky',
+  };
+
+  return names[editableObject?.id] || editableObject?.id || 'Layer';
+}
+
+function getDebugLayerInitial(editableObject) {
+  return getDebugLayerName(editableObject)
+    .split(/\s+/)
+    .map((part) => part[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+}
+
+function getDebugLayerThumbnailSource(editableObject) {
+  return editableObject?.thumbnail || '';
+}
+
+function hasObjectVariants(editableObject) {
+  return Array.isArray(editableObject?.variants) && editableObject.variants.length > 1;
+}
+
+function applyObjectVariant(editableObject, variantIndex) {
+  if (!hasObjectVariants(editableObject)) {
+    return;
+  }
+
+  const nextIndex = THREE.MathUtils.clamp(Math.trunc(variantIndex), 0, editableObject.variants.length - 1);
+  const variant = editableObject.variants[nextIndex];
+
+  if (!variant?.texture) {
+    return;
+  }
+
+  editableObject.variantIndex = nextIndex;
+  const materials = Array.isArray(editableObject.mesh.material)
+    ? editableObject.mesh.material
+    : [editableObject.mesh.material];
+
+  materials.forEach((material) => {
+    if (!material) {
+      return;
+    }
+
+    material.map = variant.texture;
+    material.needsUpdate = true;
+  });
+}
+
 function createObjectEditor() {
   const editor = {
     moveEnabled: Boolean(debugState.objectMoveEnabled),
@@ -1085,12 +1807,17 @@ function createObjectEditor() {
     dragging: null,
     resizing: null,
     movingConnectionPoint: null,
+    rotating: null,
     overlay: null,
+    moveHandle: null,
+    rotationControls: null,
+    variantControls: null,
     connectionHandle: null,
     lastPick: null,
     setMoveEnabled,
     setResizeEnabled,
     setConnectionPointsEnabled,
+    selectObject,
     applyLocalChanges,
     copyProperties,
     getExportText,
@@ -1104,12 +1831,27 @@ function createObjectEditor() {
   editor.overlay.className = 'object-selection';
   editor.overlay.hidden = true;
   editor.overlay.innerHTML = `
+    <div class="object-rotation-controls" hidden>
+      <button class="object-rotation-button object-rotation-button--left" type="button" aria-label="Girar anti-horario">&larr;</button>
+      <button class="object-rotation-button object-rotation-button--right" type="button" aria-label="Girar horario">&rarr;</button>
+    </div>
+    <div class="object-variant-tabs" hidden></div>
+    <button class="object-move-handle" type="button" aria-label="Mover objeto"></button>
     <button class="object-selection__handle object-selection__handle--nw" type="button" data-corner="nw" aria-label="Redimensionar canto superior esquerdo"></button>
     <button class="object-selection__handle object-selection__handle--ne" type="button" data-corner="ne" aria-label="Redimensionar canto superior direito"></button>
     <button class="object-selection__handle object-selection__handle--sw" type="button" data-corner="sw" aria-label="Redimensionar canto inferior esquerdo"></button>
     <button class="object-selection__handle object-selection__handle--se" type="button" data-corner="se" aria-label="Redimensionar canto inferior direito"></button>
   `;
   document.body.appendChild(editor.overlay);
+  editor.moveHandle = editor.overlay.querySelector('.object-move-handle');
+  editor.rotationControls = editor.overlay.querySelector('.object-rotation-controls');
+  editor.variantControls = editor.overlay.querySelector('.object-variant-tabs');
+  ['pointerdown', 'pointerup', 'click'].forEach((eventName) => {
+    editor.variantControls.addEventListener(eventName, (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+  });
   editor.connectionHandle = document.createElement('button');
   editor.connectionHandle.className = 'object-connection-point';
   editor.connectionHandle.type = 'button';
@@ -1135,32 +1877,123 @@ function createObjectEditor() {
   window.addEventListener('pointermove', handleObjectPointerMove);
   window.addEventListener('pointerup', handleObjectPointerUp);
   window.addEventListener('blur', stopObjectInteraction);
+  editor.moveHandle.addEventListener('pointerdown', handleMovePointerDown);
   editor.connectionHandle.addEventListener('pointerdown', handleConnectionPointPointerDown);
 
   editor.overlay.querySelectorAll('.object-selection__handle').forEach((handle) => {
     handle.addEventListener('pointerdown', handleResizePointerDown);
   });
+  setupRotationButton(editor.overlay.querySelector('.object-rotation-button--left'), 1);
+  setupRotationButton(editor.overlay.querySelector('.object-rotation-button--right'), -1);
 
   document.body.classList.toggle('object-editor-active', editor.moveEnabled);
 
   if (editor.moveEnabled) {
-    editor.selected = editableObjects[0];
+    selectObject(editableObjects[0], false);
   }
 
   editor.overlay.classList.toggle('object-selection--resize', editor.resizeEnabled);
   return editor;
+
+  function selectObject(editableObject, shouldFlash = true) {
+    const changed = editor.selected !== editableObject;
+    editor.selected = editableObject;
+
+    if (changed && shouldFlash) {
+      startSelectionFlash(editableObject);
+    }
+
+    window.updateDebugLayerList?.();
+  }
+
+  function setupRotationButton(button, direction) {
+    button.addEventListener('pointerdown', (event) => {
+      if (!editor.moveEnabled || !editor.selected || event.button !== 0) {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+      button.setPointerCapture(event.pointerId);
+      startRotatingObject(button, direction, event.pointerId);
+    });
+
+    button.addEventListener('pointerup', stopRotatingObject);
+    button.addEventListener('pointercancel', stopRotatingObject);
+    button.addEventListener('lostpointercapture', stopRotatingObject);
+  }
+
+  function startRotatingObject(button, direction, pointerId) {
+    stopRotatingObject();
+    controls.enabled = false;
+    rotateSelectedObject(direction);
+
+    const repeatDelay = 260;
+    const repeatInterval = 45;
+    const delayId = window.setTimeout(() => {
+      const intervalId = window.setInterval(() => {
+        rotateSelectedObject(direction);
+      }, repeatInterval);
+
+      editor.rotating = {
+        button,
+        pointerId,
+        delayId: null,
+        intervalId,
+      };
+    }, repeatDelay);
+
+    editor.rotating = {
+      button,
+      pointerId,
+      delayId,
+      intervalId: null,
+    };
+  }
+
+  function stopRotatingObject() {
+    if (!editor.rotating) {
+      return;
+    }
+
+    window.clearTimeout(editor.rotating.delayId);
+    window.clearInterval(editor.rotating.intervalId);
+
+    try {
+      editor.rotating.button.releasePointerCapture(editor.rotating.pointerId);
+    } catch {
+      // Pointer capture can already be released by the browser.
+    }
+
+    editor.rotating = null;
+    controls.enabled = true;
+    saveObjectTransforms();
+  }
+
+  function rotateSelectedObject(direction) {
+    if (!hasConnectionPoint(editor.selected)) {
+      return;
+    }
+
+    const rotationStep = THREE.MathUtils.degToRad(5);
+    editor.selected.transform.rotationZ += direction * rotationStep;
+    editor.selected.apply(0, 0);
+    saveObjectTransformsSoon();
+    updateObjectEditorOverlay();
+  }
 
   function setMoveEnabled(enabled) {
     editor.moveEnabled = enabled;
     document.body.classList.toggle('object-editor-active', enabled);
 
     if (enabled && !editor.selected) {
-      editor.selected = editableObjects[0];
+      selectObject(editableObjects[0], false);
     }
 
     if (!enabled) {
       stopObjectInteraction();
-      editor.selected = null;
+      stopRotatingObject();
+      selectObject(null, false);
       editor.connectionPointsEnabled = false;
     }
 
@@ -1204,6 +2037,7 @@ function createObjectEditor() {
     return JSON.stringify(
       {
         sceneObjectProperties: objects,
+        layerOrder: getDebugLayerObjects().map((editableObject) => editableObject.id),
         grid: {
           columns: gridColumns,
           rows: gridRows,
@@ -1226,44 +2060,45 @@ function createObjectEditor() {
 
     if (!candidates.length) {
       editor.lastPick = null;
-      editor.selected = null;
+      selectObject(null);
       updateObjectEditorOverlay();
       return;
     }
 
     const editableObject = getDragTargetFromCandidates(candidates);
-    const isRotationDrag = editableObject.dragMode === 'rotate';
-    const worldPosition = getEditableObjectWorldPosition(editableObject);
-    const pivotWorldPosition = getEditableObjectPivotWorldPosition(editableObject);
-    const startPoint = isRotationDrag ? null : getPointerPointOnCameraPlane(event, worldPosition);
+    event.preventDefault();
+    event.stopPropagation();
+    selectObject(cyclePickedObject(event, getSelectableCandidates(candidates)));
+    updateObjectEditorOverlay();
+  }
 
-    if (!isRotationDrag && !startPoint) {
+  function handleMovePointerDown(event) {
+    if (!editor.moveEnabled || !editor.selected || event.button !== 0) {
       return;
     }
 
-    const pivotScreenPoint = isRotationDrag ? getScreenPoint(pivotWorldPosition) : null;
-    const startPointerAngle = pivotScreenPoint
-      ? Math.atan2(event.clientY - pivotScreenPoint.y, event.clientX - pivotScreenPoint.x)
-      : 0;
+    const editableObject = editor.selected;
+    const worldPosition = getEditableObjectWorldPosition(editableObject);
+    const startPoint = getPointerPointOnCameraPlane(event, worldPosition);
+
+    if (!startPoint) {
+      return;
+    }
 
     event.preventDefault();
-    renderer.domElement.setPointerCapture(event.pointerId);
+    event.stopPropagation();
+    editor.moveHandle.setPointerCapture(event.pointerId);
     controls.enabled = false;
-    editor.selected = editableObject;
     editor.dragging = {
       pointerId: event.pointerId,
       editableObject,
-      candidates,
       startClientX: event.clientX,
       startClientY: event.clientY,
       moved: false,
       startPoint,
       startTransform: { ...editableObject.transform },
-      pivotScreenPoint,
-      startPointerAngle,
-      plane: isRotationDrag ? null : getCameraDragPlane(worldPosition),
+      plane: getCameraDragPlane(worldPosition),
     };
-    updateObjectEditorOverlay();
   }
 
   function handleObjectPointerMove(event) {
@@ -1282,7 +2117,7 @@ function createObjectEditor() {
     }
 
     event.preventDefault();
-    const { editableObject, pivotScreenPoint, startPointerAngle, startPoint, startTransform } = editor.dragging;
+    const { editableObject, startPoint, startTransform } = editor.dragging;
     const movedDistance = distance2d(
       editor.dragging.startClientX,
       editor.dragging.startClientY,
@@ -1294,28 +2129,16 @@ function createObjectEditor() {
       editor.dragging.moved = true;
     }
 
-    if (editableObject.dragMode === 'rotate') {
-      if (!pivotScreenPoint) {
-        return;
-      }
+    const currentPoint = getPointerPointOnPlane(event, editor.dragging.plane);
 
-      const currentPointerAngle = Math.atan2(
-        event.clientY - pivotScreenPoint.y,
-        event.clientX - pivotScreenPoint.x
-      );
-      editableObject.transform.rotationZ = startTransform.rotationZ + currentPointerAngle - startPointerAngle;
-    } else {
-      const currentPoint = getPointerPointOnPlane(event, editor.dragging.plane);
-
-      if (!currentPoint) {
-        return;
-      }
-
-      const delta = currentPoint.clone().sub(startPoint);
-      editableObject.transform.x = startTransform.x + delta.x;
-      editableObject.transform.y = startTransform.y + delta.y;
-      editableObject.transform.z = startTransform.z + delta.z;
+    if (!currentPoint) {
+      return;
     }
+
+    const delta = getDragDelta(editableObject, currentPoint, startPoint);
+    editableObject.transform.x = startTransform.x + delta.x;
+    editableObject.transform.y = startTransform.y + delta.y;
+    editableObject.transform.z = startTransform.z + delta.z;
 
     editableObject.apply(0, 0);
     saveObjectTransformsSoon();
@@ -1338,17 +2161,7 @@ function createObjectEditor() {
       return;
     }
 
-    const dragging = editor.dragging;
-    const didMove = dragging.moved;
-
     stopObjectInteraction();
-
-    if (!didMove) {
-      editor.selected = cyclePickedObject(event, dragging.candidates);
-      updateObjectEditorOverlay();
-      return;
-    }
-
     saveObjectTransforms();
   }
 
@@ -1458,9 +2271,11 @@ function createObjectEditor() {
   }
 
   function stopObjectInteraction() {
+    stopRotatingObject();
+
     if (editor.dragging) {
       try {
-        renderer.domElement.releasePointerCapture(editor.dragging.pointerId);
+        editor.moveHandle.releasePointerCapture(editor.dragging.pointerId);
       } catch {
         // Pointer capture can already be released by the browser.
       }
@@ -1482,11 +2297,23 @@ function createObjectEditor() {
 }
 
 function getDragTargetFromCandidates(candidates) {
-  if (objectEditor.selected && candidates.includes(objectEditor.selected)) {
+  const selectableCandidates = getSelectableCandidates(candidates);
+  const targetCandidates = selectableCandidates.length ? selectableCandidates : candidates;
+
+  if (objectEditor.selected && targetCandidates.includes(objectEditor.selected)) {
     return objectEditor.selected;
   }
 
-  return candidates[0];
+  return targetCandidates[0];
+}
+
+function getSelectableCandidates(candidates) {
+  const pinnedCandidates = getPinnedObjectCandidates(candidates);
+  return pinnedCandidates.length ? pinnedCandidates : candidates;
+}
+
+function getPinnedObjectCandidates(candidates) {
+  return candidates.filter(hasConnectionPoint);
 }
 
 function cyclePickedObject(event, candidates) {
@@ -1537,11 +2364,22 @@ function getEditableObjectHits(event) {
     hitObjects.push(editableObject);
   });
 
-  const foregroundHits =
-    hitObjects.length > 1 ? hitObjects.filter((object) => object.id !== 'backgroundRidge') : hitObjects;
+  let foregroundHits = hitObjects;
+
+  if (foregroundHits.length > 1) {
+    foregroundHits = foregroundHits.filter((object) => object.id !== 'backgroundSky');
+  }
+
+  if (foregroundHits.length > 1) {
+    foregroundHits = foregroundHits.filter((object) => object.id !== 'backgroundRidge');
+  }
+
+  if (!foregroundHits.length) {
+    foregroundHits = hitObjects;
+  }
 
   return foregroundHits.sort((a, b) => {
-    const renderDelta = (b.mesh.renderOrder || 0) - (a.mesh.renderOrder || 0);
+    const renderDelta = getDebugLayerOrder(b) - getDebugLayerOrder(a);
     return renderDelta || editableObjects.indexOf(a) - editableObjects.indexOf(b);
   });
 }
@@ -1569,6 +2407,19 @@ function getPointerPointOnPlane(event, plane) {
   const point = new THREE.Vector3();
   raycaster.setFromCamera(getPointerNdc(event), camera);
   return raycaster.ray.intersectPlane(plane, point) ? point : null;
+}
+
+function getDragDelta(editableObject, currentPoint, startPoint) {
+  const parent = getConnectionParent(editableObject);
+
+  if (parent === platform) {
+    return currentPoint.clone().sub(startPoint);
+  }
+
+  parent.updateMatrixWorld(true);
+  const currentLocalPoint = parent.worldToLocal(currentPoint.clone());
+  const startLocalPoint = parent.worldToLocal(startPoint.clone());
+  return currentLocalPoint.sub(startLocalPoint);
 }
 
 function snapObjectPosition(position) {
@@ -1620,9 +2471,21 @@ function getConnectionParent(editableObject) {
 
 function getEditableObjectConnectionWorldPosition(editableObject) {
   const parent = getConnectionParent(editableObject);
-  const anchor = getTransformAnchor(editableObject.transform);
+  const anchor = getEditableObjectConnectionLocalPosition(editableObject);
   parent.updateMatrixWorld(true);
   return parent.localToWorld(anchor);
+}
+
+function getEditableObjectConnectionLocalPosition(editableObject) {
+  return getConnectionOriginOffset(editableObject).add(getTransformAnchor(editableObject.transform));
+}
+
+function getConnectionOriginOffset(editableObject) {
+  if (editableObject?.pivot?.parent === fisherRig && editableObject.id !== 'fisherBody') {
+    return getFisherBodyVisualOffset();
+  }
+
+  return new THREE.Vector3();
 }
 
 function getObjectLocalPoint(object, parent) {
@@ -1637,7 +2500,19 @@ function preserveAnchoredPartVisualCenter(editableObject, visualLocalCenter, nex
   }
 
   const inverseRotation = new THREE.Matrix4().makeRotationZ(-pivot.rotation.z);
-  const offset = visualLocalCenter.clone().sub(nextAnchor).applyMatrix4(inverseRotation);
+  const offset = visualLocalCenter
+    .clone()
+    .sub(getConnectionOriginOffset(editableObject))
+    .sub(nextAnchor)
+    .applyMatrix4(inverseRotation);
+
+  if (editableObject.id === 'fisherBody') {
+    transform.x = nextAnchor.x + offset.x;
+    transform.y = nextAnchor.y + offset.y;
+    transform.z = nextAnchor.z + offset.z;
+    return;
+  }
+
   const scale = transform.scale || 1;
   transform.x = nextAnchor.x + offset.x / scale;
   transform.y = nextAnchor.y + offset.y / scale;
@@ -1652,6 +2527,8 @@ function updateObjectEditorOverlay() {
   const editableObject = objectEditor.selected;
   const shouldShow = objectEditor.moveEnabled && editableObject;
   objectEditor.overlay.hidden = !shouldShow;
+  updateObjectRotationControls(editableObject, shouldShow);
+  updateObjectVariantControls(editableObject, shouldShow);
   updateConnectionPointOverlay(editableObject, shouldShow);
 
   if (!shouldShow) {
@@ -1671,6 +2548,8 @@ function updateObjectEditorOverlay() {
 
   if (points.length !== 4) {
     objectEditor.overlay.hidden = true;
+    updateObjectRotationControls(editableObject, false);
+    updateObjectVariantControls(editableObject, false);
     updateConnectionPointOverlay(editableObject, false);
     return;
   }
@@ -1686,6 +2565,61 @@ function updateObjectEditorOverlay() {
   objectEditor.overlay.style.height = `${maxY - minY}px`;
   objectEditor.overlay.classList.toggle('object-selection--resize', objectEditor.resizeEnabled);
   updateConnectionPointOverlay(editableObject, true);
+}
+
+function updateObjectRotationControls(editableObject, selectionVisible) {
+  if (!objectEditor?.rotationControls) {
+    return;
+  }
+
+  objectEditor.rotationControls.hidden = !(selectionVisible && hasConnectionPoint(editableObject));
+}
+
+function updateObjectVariantControls(editableObject, selectionVisible) {
+  if (!objectEditor?.variantControls) {
+    return;
+  }
+
+  const shouldShow = selectionVisible && hasObjectVariants(editableObject);
+  objectEditor.variantControls.hidden = !shouldShow;
+
+  if (!shouldShow) {
+    objectEditor.variantControls.replaceChildren();
+    objectEditor.variantControls.dataset.objectId = '';
+    return;
+  }
+
+  if (objectEditor.variantControls.dataset.objectId !== editableObject.id) {
+    objectEditor.variantControls.replaceChildren(
+      ...editableObject.variants.map((variant, index) => {
+        const button = document.createElement('button');
+        button.className = 'object-variant-tab';
+        button.type = 'button';
+        button.textContent = variant.label || `${index + 1}`;
+        button.title = `Variação ${index + 1}`;
+        button.setAttribute('aria-label', `Usar variação ${index + 1}`);
+        button.addEventListener('pointerdown', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        });
+        button.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          applyObjectVariant(editableObject, index);
+          updateObjectVariantControls(editableObject, true);
+          updateDebugObjectOutput();
+        });
+        return button;
+      })
+    );
+    objectEditor.variantControls.dataset.objectId = editableObject.id;
+  }
+
+  [...objectEditor.variantControls.querySelectorAll('.object-variant-tab')].forEach((button, index) => {
+    const isActive = index === (editableObject.variantIndex || 0);
+    button.classList.toggle('object-variant-tab--active', isActive);
+    button.setAttribute('aria-pressed', String(isActive));
+  });
 }
 
 function updateConnectionPointOverlay(editableObject, selectionVisible) {
@@ -1730,6 +2664,8 @@ function getScreenPoint(worldPoint) {
 
 function setupDebugPanel() {
   let cameraInfoNode;
+  let layerPointerDrag = null;
+  let suppressLayerClick = false;
 
   const button = document.createElement('button');
   button.className = 'debug-launcher';
@@ -1747,46 +2683,79 @@ function setupDebugPanel() {
       <strong>Debug local</strong>
       <button class="debug-panel__minimize" type="button" title="Minimizar" aria-label="Minimizar">_</button>
     </header>
+    <nav class="debug-tabs" aria-label="Debug tabs">
+      <button class="debug-tab" type="button" data-debug-tab="tools">Tools</button>
+      <button class="debug-tab" type="button" data-debug-tab="layers">Layers</button>
+      <button class="debug-tab" type="button" data-debug-tab="animation">Animation</button>
+    </nav>
     <div class="debug-panel__body">
-      <label class="debug-toggle">
-        <input class="debug-grid-toggle" type="checkbox" />
-        <span>Grade visivel</span>
-      </label>
-      <label class="debug-toggle">
-        <input class="debug-object-move-toggle" type="checkbox" />
-        <span>Movimentar objetos</span>
-      </label>
-      <label class="debug-toggle debug-toggle--nested">
-        <input class="debug-object-resize-toggle" type="checkbox" />
-        <span>Redimensionar</span>
-      </label>
-      <label class="debug-toggle debug-toggle--nested debug-connection-points-row">
-        <input class="debug-connection-points-toggle" type="checkbox" />
-        <span>Pontos de conexao</span>
-      </label>
-      <details class="debug-water-colors">
-        <summary>Cores da agua</summary>
-        <div class="debug-color-grid">
-          <label><span>Superficie escura</span><input class="debug-water-color" type="color" data-water-color="surfaceDeep" /></label>
-          <label><span>Superficie clara</span><input class="debug-water-color" type="color" data-water-color="surfaceLight" /></label>
-          <label><span>Espuma</span><input class="debug-water-color" type="color" data-water-color="foam" /></label>
-          <label><span>Volume perto</span><input class="debug-water-color" type="color" data-water-color="volumeNear" /></label>
-          <label><span>Volume meio</span><input class="debug-water-color" type="color" data-water-color="volumeFog" /></label>
-          <label><span>Volume fundo</span><input class="debug-water-color" type="color" data-water-color="volumeDeep" /></label>
-          <label><span>Cortina topo</span><input class="debug-water-color" type="color" data-water-color="curtainSurface" /></label>
-          <label><span>Cortina meio</span><input class="debug-water-color" type="color" data-water-color="curtainMid" /></label>
-          <label><span>Cortina fundo</span><input class="debug-water-color" type="color" data-water-color="curtainDeep" /></label>
+      <section class="debug-tab-panel" data-debug-panel="tools">
+        <label class="debug-toggle">
+          <input class="debug-grid-toggle" type="checkbox" />
+          <span>Grade visivel</span>
+        </label>
+        <label class="debug-toggle">
+          <input class="debug-object-move-toggle" type="checkbox" />
+          <span>Movimentar objetos</span>
+        </label>
+        <label class="debug-toggle debug-toggle--nested">
+          <input class="debug-object-resize-toggle" type="checkbox" />
+          <span>Redimensionar</span>
+        </label>
+        <label class="debug-toggle debug-toggle--nested debug-connection-points-row">
+          <input class="debug-connection-points-toggle" type="checkbox" />
+          <span>Pontos de conexao</span>
+        </label>
+        <details class="debug-water-colors">
+          <summary>Cores da agua</summary>
+          <div class="debug-color-grid">
+            <label><span>Superficie escura</span><input class="debug-water-color" type="color" data-water-color="surfaceDeep" /></label>
+            <label><span>Superficie clara</span><input class="debug-water-color" type="color" data-water-color="surfaceLight" /></label>
+            <label><span>Espuma</span><input class="debug-water-color" type="color" data-water-color="foam" /></label>
+            <label><span>Volume perto</span><input class="debug-water-color" type="color" data-water-color="volumeNear" /></label>
+            <label><span>Volume meio</span><input class="debug-water-color" type="color" data-water-color="volumeFog" /></label>
+            <label><span>Volume fundo</span><input class="debug-water-color" type="color" data-water-color="volumeDeep" /></label>
+            <label><span>Cortina topo</span><input class="debug-water-color" type="color" data-water-color="curtainSurface" /></label>
+            <label><span>Cortina meio</span><input class="debug-water-color" type="color" data-water-color="curtainMid" /></label>
+            <label><span>Cortina fundo</span><input class="debug-water-color" type="color" data-water-color="curtainDeep" /></label>
+          </div>
+          <button class="debug-reset-water-colors" type="button">Reset cores</button>
+        </details>
+        <div class="debug-readout" aria-live="polite"></div>
+        <div class="debug-actions">
+          <button class="debug-apply-objects" type="button">Atualizar JSON</button>
+          <button class="debug-copy-objects" type="button">Copiar propriedades</button>
         </div>
-        <button class="debug-reset-water-colors" type="button">Reset cores</button>
-      </details>
-      <div class="debug-readout" aria-live="polite"></div>
-      <div class="debug-actions">
-        <button class="debug-apply-objects" type="button">Aplicar</button>
-        <button class="debug-copy-objects" type="button">Copiar propriedades</button>
-      </div>
-      <textarea class="debug-object-output" rows="7" readonly aria-label="Propriedades dos objetos"></textarea>
+        <textarea class="debug-object-output" rows="7" readonly aria-label="Propriedades dos objetos"></textarea>
+        <button class="debug-reset-camera" type="button">Reset camera</button>
+      </section>
+      <section class="debug-tab-panel debug-layers" data-debug-panel="layers" hidden>
+        <div class="debug-layers__note">Front to back by current render order. Drag to reorder.</div>
+        <div class="debug-layer-list" aria-label="Scene layers"></div>
+      </section>
+      <section class="debug-tab-panel debug-animation" data-debug-panel="animation" hidden>
+        <div class="debug-animation__top">
+          <label class="debug-field">
+            <span>Animação</span>
+            <select class="debug-animation-select" aria-label="Selecionar animacao"></select>
+          </label>
+          <button class="debug-animation-new" type="button">Nova</button>
+          <button class="debug-animation-delete" type="button">Excluir</button>
+        </div>
+        <label class="debug-field">
+          <span>Nome</span>
+          <input class="debug-animation-name" type="text" maxlength="42" />
+        </label>
+        <div class="debug-animation__toolbar">
+          <button class="debug-animation-play" type="button">Play</button>
+          <button class="debug-animation-stop" type="button">Stop</button>
+          <button class="debug-animation-snapshot" type="button">Snapshot</button>
+        </div>
+        <div class="debug-timeline" aria-label="Linha do tempo de snapshots">
+          <div class="debug-timeline__track"></div>
+        </div>
+      </section>
       <p class="debug-status" aria-live="polite"></p>
-      <button class="debug-reset-camera" type="button">Reset camera</button>
     </div>
   `;
   document.body.appendChild(panel);
@@ -1806,6 +2775,17 @@ function setupDebugPanel() {
   const waterColorInputs = [...panel.querySelectorAll('.debug-water-color')];
   const minimizeButton = panel.querySelector('.debug-panel__minimize');
   const header = panel.querySelector('.debug-panel__header');
+  const tabButtons = [...panel.querySelectorAll('.debug-tab')];
+  const tabPanels = [...panel.querySelectorAll('.debug-tab-panel')];
+  const layerList = panel.querySelector('.debug-layer-list');
+  const animationSelect = panel.querySelector('.debug-animation-select');
+  const animationNameInput = panel.querySelector('.debug-animation-name');
+  const newAnimationButton = panel.querySelector('.debug-animation-new');
+  const deleteAnimationButton = panel.querySelector('.debug-animation-delete');
+  const playAnimationButton = panel.querySelector('.debug-animation-play');
+  const stopAnimationButton = panel.querySelector('.debug-animation-stop');
+  const snapshotButton = panel.querySelector('.debug-animation-snapshot');
+  const timelineTrack = panel.querySelector('.debug-timeline__track');
   cameraInfoNode = panel.querySelector('.debug-readout');
 
   gridToggle.checked = debugState.gridVisible;
@@ -1818,6 +2798,10 @@ function setupDebugPanel() {
   connectionPointsRow.hidden = !objectEditor.moveEnabled;
   syncWaterColorInputs();
   objectOutput.value = objectEditor.getExportText();
+  renderDebugLayers();
+  ensureActiveDebugAnimation();
+  renderAnimationUi();
+  setActiveDebugTab(debugState.activeDebugTab);
   setPanelOpen(debugState.panelOpen);
   positionPanel(panel);
 
@@ -1866,7 +2850,7 @@ function setupDebugPanel() {
 
   applyObjectsButton.addEventListener('click', () => {
     objectOutput.value = objectEditor.applyLocalChanges();
-    showDebugStatus('Aplicado no localStorage.');
+    showDebugStatus('JSON atualizado. Copie e aplique no codigo para persistir.');
   });
 
   copyObjectsButton.addEventListener('click', async () => {
@@ -1902,13 +2886,98 @@ function setupDebugPanel() {
     showDebugStatus('Cores resetadas.');
   });
 
+  tabButtons.forEach((tabButton) => {
+    tabButton.addEventListener('click', () => {
+      setActiveDebugTab(tabButton.dataset.debugTab);
+    });
+  });
+
+  animationSelect.addEventListener('change', () => {
+    stopDebugAnimationPlayback(false);
+    saveDebugState({ activeAnimationId: animationSelect.value });
+    renderAnimationUi();
+  });
+
+  animationNameInput.addEventListener('input', () => {
+    const animation = getActiveDebugAnimation();
+
+    if (!animation) {
+      return;
+    }
+
+    animation.name = animationNameInput.value.trim() || 'Animation';
+    saveDebugState({ animations: debugState.animations });
+    syncAnimationSelectLabels();
+  });
+
+  newAnimationButton.addEventListener('click', () => {
+    stopDebugAnimationPlayback(false);
+    const animation = createDebugAnimation(`Animation ${debugState.animations.length + 1}`);
+    debugState.animations.push(animation);
+    saveDebugState({
+      animations: debugState.animations,
+      activeAnimationId: animation.id,
+      activeDebugTab: 'animation',
+    });
+    renderAnimationUi();
+    animationNameInput.focus();
+    animationNameInput.select();
+    showDebugStatus('Nova animacao criada.');
+  });
+
+  deleteAnimationButton.addEventListener('click', () => {
+    const animation = getActiveDebugAnimation();
+
+    if (!animation) {
+      return;
+    }
+
+    stopDebugAnimationPlayback(false);
+    debugState.animations = debugState.animations.filter((item) => item.id !== animation.id);
+
+    if (!debugState.animations.length) {
+      debugState.animations.push(createDebugAnimation('Animation 1'));
+    }
+
+    saveDebugState({
+      animations: debugState.animations,
+      activeAnimationId: debugState.animations[0].id,
+    });
+    renderAnimationUi();
+    showDebugStatus('Animacao excluida.');
+  });
+
+  snapshotButton.addEventListener('click', () => {
+    const animation = ensureActiveDebugAnimation();
+    const snapshot = createDebugSnapshot(animation.snapshots.length);
+    animation.snapshots.push(snapshot);
+    saveDebugState({ animations: debugState.animations, activeAnimationId: animation.id });
+    renderAnimationUi();
+    showDebugStatus('Snapshot salvo.');
+  });
+
+  playAnimationButton.addEventListener('click', () => {
+    const animation = getActiveDebugAnimation();
+
+    if (!startDebugAnimationPlayback(animation)) {
+      showDebugStatus('Crie ao menos um snapshot.');
+      return;
+    }
+
+    showDebugStatus(animation.snapshots.length > 1 ? 'Reproduzindo animacao.' : 'Snapshot aplicado.');
+  });
+
+  stopAnimationButton.addEventListener('click', () => {
+    stopDebugAnimationPlayback(false);
+    showDebugStatus('Animacao parada.');
+  });
+
   controls.addEventListener('change', () => {
-    if (!isLocalDebug) {
+    if (!isLocalDebug || debugAnimationPlayback.playing) {
       return;
     }
 
     useSavedCamera = true;
-    scheduleCameraSave();
   });
 
   makeDraggable(panel, header);
@@ -1933,17 +3002,431 @@ function setupDebugPanel() {
     button.hidden = isOpen;
   }
 
+  function setActiveDebugTab(tab) {
+    const activeTab = ['tools', 'layers', 'animation'].includes(tab) ? tab : 'tools';
+
+    tabButtons.forEach((tabButton) => {
+      const isActive = tabButton.dataset.debugTab === activeTab;
+      tabButton.classList.toggle('debug-tab--active', isActive);
+      tabButton.setAttribute('aria-selected', String(isActive));
+    });
+
+    tabPanels.forEach((tabPanel) => {
+      tabPanel.hidden = tabPanel.dataset.debugPanel !== activeTab;
+    });
+
+    if (activeTab === 'layers') {
+      renderDebugLayers();
+    }
+
+    panel.classList.toggle('debug-panel--animation', activeTab === 'animation');
+    panel.classList.toggle('debug-panel--layers', activeTab === 'layers');
+    saveDebugState({ activeDebugTab: activeTab });
+    requestAnimationFrame(() => clampPanelToViewport(panel));
+  }
+
+  window.updateDebugLayerList = () => {
+    if (debugState.activeDebugTab === 'layers') {
+      renderDebugLayers();
+    }
+  };
+
   window.updateDebugObjectOutput = () => {
     objectOutput.value = objectEditor.getExportText();
   };
 
+  window.syncDebugAnimationPlayback = () => {
+    const isPlaying = debugAnimationPlayback.playing;
+    const activeAnimation = getActiveDebugAnimation();
+    playAnimationButton.textContent = isPlaying ? 'Playing' : 'Play';
+    playAnimationButton.disabled = isPlaying || !activeAnimation?.snapshots.length;
+    stopAnimationButton.disabled = !isPlaying;
+
+    [...timelineTrack.querySelectorAll('.debug-snapshot')].forEach((node, index) => {
+      node.classList.toggle(
+        'debug-snapshot--playing',
+        isPlaying &&
+          debugAnimationPlayback.animationId === debugState.activeAnimationId &&
+          index === debugAnimationPlayback.segmentIndex
+      );
+    });
+  };
+
+  function ensureActiveDebugAnimation() {
+    if (!debugState.animations.length) {
+      const animation = createDebugAnimation('Animation 1');
+      debugState.animations.push(animation);
+      debugState.activeAnimationId = animation.id;
+      saveDebugState({ animations: debugState.animations, activeAnimationId: animation.id });
+      return animation;
+    }
+
+    const activeAnimation = getActiveDebugAnimation();
+
+    if (activeAnimation) {
+      return activeAnimation;
+    }
+
+    debugState.activeAnimationId = debugState.animations[0].id;
+    saveDebugState({ activeAnimationId: debugState.activeAnimationId });
+    return debugState.animations[0];
+  }
+
+  function getActiveDebugAnimation() {
+    return getDebugAnimationById(debugState.activeAnimationId);
+  }
+
+  function createDebugAnimation(name) {
+    return {
+      id: createDebugId('animation'),
+      name,
+      snapshots: [],
+    };
+  }
+
+  function createDebugSnapshot(index) {
+    return {
+      id: createDebugId('snapshot'),
+      label: `${index + 1}`,
+      duration: 1,
+      thumbnail: makeDebugSnapshotThumbnail(),
+      state: captureDebugSceneState(),
+    };
+  }
+
+  function renderDebugLayers() {
+    layerList.replaceChildren(
+      ...getDebugLayerObjects().map((editableObject, index) => createDebugLayerItem(editableObject, index))
+    );
+  }
+
+  function createDebugLayerItem(editableObject, index) {
+    const item = document.createElement('div');
+    item.className = 'debug-layer-item';
+    item.role = 'button';
+    item.tabIndex = 0;
+    item.dataset.layerId = editableObject.id;
+    item.classList.toggle('debug-layer-item--active', objectEditor.selected === editableObject);
+
+    const thumb = document.createElement('span');
+    thumb.className = 'debug-layer-thumb';
+    const thumbnailSource = getDebugLayerThumbnailSource(editableObject);
+
+    if (thumbnailSource) {
+      const image = document.createElement('img');
+      image.src = thumbnailSource;
+      image.alt = '';
+      thumb.appendChild(image);
+    } else {
+      thumb.classList.add('debug-layer-thumb--shape');
+      thumb.textContent = getDebugLayerInitial(editableObject);
+    }
+
+    const text = document.createElement('span');
+    text.className = 'debug-layer-text';
+
+    const name = document.createElement('span');
+    name.className = 'debug-layer-name';
+    name.textContent = getDebugLayerName(editableObject);
+
+    const meta = document.createElement('span');
+    meta.className = 'debug-layer-meta';
+    meta.textContent = `${editableObject.id} · order ${getDebugLayerOrder(editableObject).toFixed(2)}`;
+
+    const rank = document.createElement('span');
+    rank.className = 'debug-layer-rank';
+    rank.textContent = `${index + 1}`;
+
+    text.append(name, meta);
+    item.append(thumb, text, rank);
+    item.addEventListener('pointerdown', (event) => {
+      startLayerPointerDrag(event, editableObject, item);
+    });
+    item.addEventListener('click', () => {
+      if (suppressLayerClick) {
+        return;
+      }
+
+      selectDebugLayerItem(editableObject);
+    });
+    item.addEventListener('keydown', (event) => {
+      if (!['Enter', ' '].includes(event.key)) {
+        return;
+      }
+
+      event.preventDefault();
+      selectDebugLayerItem(editableObject);
+    });
+
+    return item;
+  }
+
+  window.addEventListener('pointermove', updateLayerPointerDrag);
+  window.addEventListener('pointerup', finishLayerPointerDrag);
+  window.addEventListener('pointercancel', cancelLayerPointerDrag);
+
+  function startLayerPointerDrag(event, editableObject, item) {
+    if (event.button !== 0) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    item.setPointerCapture?.(event.pointerId);
+    layerPointerDrag = {
+      pointerId: event.pointerId,
+      sourceId: editableObject.id,
+      startX: event.clientX,
+      startY: event.clientY,
+      item,
+      targetId: null,
+      targetPlacement: 'before',
+      dragging: false,
+    };
+  }
+
+  function updateLayerPointerDrag(event) {
+    if (!layerPointerDrag || layerPointerDrag.pointerId !== event.pointerId) {
+      return;
+    }
+
+    const movedDistance = distance2d(layerPointerDrag.startX, layerPointerDrag.startY, event.clientX, event.clientY);
+
+    if (movedDistance > 6) {
+      layerPointerDrag.dragging = true;
+      layerPointerDrag.item.classList.add('debug-layer-item--dragging');
+    }
+
+    if (!layerPointerDrag.dragging) {
+      return;
+    }
+
+    event.preventDefault();
+    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('.debug-layer-item');
+    layerList.querySelectorAll('.debug-layer-item--drop-before, .debug-layer-item--drop-after').forEach((layerItem) => {
+      if (layerItem !== target) {
+        layerItem.classList.remove('debug-layer-item--drop-before', 'debug-layer-item--drop-after');
+      }
+    });
+
+    if (!target || target.dataset.layerId === layerPointerDrag.sourceId) {
+      layerPointerDrag.targetId = null;
+      layerPointerDrag.targetPlacement = 'before';
+      return;
+    }
+
+    const targetRect = target.getBoundingClientRect();
+    const targetPlacement = event.clientY > targetRect.top + targetRect.height / 2 ? 'after' : 'before';
+    target.classList.toggle('debug-layer-item--drop-before', targetPlacement === 'before');
+    target.classList.toggle('debug-layer-item--drop-after', targetPlacement === 'after');
+    layerPointerDrag.targetId = target.dataset.layerId;
+    layerPointerDrag.targetPlacement = targetPlacement;
+  }
+
+  function finishLayerPointerDrag(event) {
+    if (!layerPointerDrag || layerPointerDrag.pointerId !== event.pointerId) {
+      return;
+    }
+
+    const { sourceId, targetId, targetPlacement, dragging, item } = layerPointerDrag;
+    item.releasePointerCapture?.(event.pointerId);
+    cancelLayerPointerDrag();
+
+    suppressLayerClick = true;
+    window.setTimeout(() => {
+      suppressLayerClick = false;
+    }, 0);
+
+    if (dragging && targetId) {
+      reorderDebugLayer(sourceId, targetId, targetPlacement);
+      return;
+    }
+
+    const editableObject = editableObjects.find((object) => object.id === sourceId);
+    selectDebugLayerItem(editableObject);
+  }
+
+  function cancelLayerPointerDrag() {
+    layerPointerDrag = null;
+    layerList.querySelectorAll('.debug-layer-item').forEach((layerItem) => {
+      layerItem.classList.remove(
+        'debug-layer-item--dragging',
+        'debug-layer-item--drop-before',
+        'debug-layer-item--drop-after'
+      );
+    });
+  }
+
+  function selectDebugLayerItem(editableObject) {
+    if (editableObjects.includes(editableObject)) {
+      objectEditor.selectObject(editableObject);
+    } else {
+      objectEditor.selectObject(null, false);
+    }
+
+    updateObjectEditorOverlay();
+    renderDebugLayers();
+    showDebugStatus(`Selected ${getDebugLayerName(editableObject)}.`);
+  }
+
+  function reorderDebugLayer(sourceId, targetId, placement = 'before') {
+    const layerIds = getDebugLayerObjects().map((editableObject) => editableObject.id);
+    const sourceIndex = layerIds.indexOf(sourceId);
+
+    if (sourceIndex < 0 || sourceId === targetId) {
+      return;
+    }
+
+    const [sourceLayer] = layerIds.splice(sourceIndex, 1);
+    const targetIndex = layerIds.indexOf(targetId);
+
+    if (targetIndex < 0) {
+      return;
+    }
+
+    layerIds.splice(placement === 'after' ? targetIndex + 1 : targetIndex, 0, sourceLayer);
+    applyDebugLayerOrder(layerIds);
+
+    const movedObject = debugLayerObjects.find((editableObject) => editableObject.id === sourceId);
+
+    if (editableObjects.includes(movedObject)) {
+      objectEditor.selectObject(movedObject);
+    } else {
+      objectEditor.selectObject(null, false);
+    }
+
+    updateObjectEditorOverlay();
+    updateDebugObjectOutput();
+    renderDebugLayers();
+    showDebugStatus(`Moved ${getDebugLayerName(movedObject)}.`);
+  }
+
+  function renderAnimationUi() {
+    const animation = ensureActiveDebugAnimation();
+    syncAnimationSelectLabels();
+    animationSelect.value = animation.id;
+    animationNameInput.value = animation.name;
+    deleteAnimationButton.disabled = debugState.animations.length <= 1;
+    playAnimationButton.disabled = debugAnimationPlayback.playing || animation.snapshots.length === 0;
+    stopAnimationButton.disabled = !debugAnimationPlayback.playing;
+    renderTimeline(animation);
+    window.syncDebugAnimationPlayback?.();
+  }
+
+  function syncAnimationSelectLabels() {
+    animationSelect.replaceChildren();
+
+    debugState.animations.forEach((animation) => {
+      const option = document.createElement('option');
+      option.value = animation.id;
+      option.textContent = animation.name;
+      animationSelect.appendChild(option);
+    });
+  }
+
+  function renderTimeline(animation) {
+    timelineTrack.replaceChildren();
+
+    if (!animation.snapshots.length) {
+      const empty = document.createElement('div');
+      empty.className = 'debug-timeline__empty';
+      empty.textContent = 'Sem snapshots';
+      timelineTrack.appendChild(empty);
+      return;
+    }
+
+    animation.snapshots.forEach((snapshot, index) => {
+      const item = document.createElement('div');
+      item.className = 'debug-snapshot';
+      item.dataset.snapshotId = snapshot.id;
+
+      const thumb = document.createElement('button');
+      thumb.className = 'debug-snapshot__thumb';
+      thumb.type = 'button';
+      thumb.title = `Aplicar snapshot ${index + 1}`;
+
+      if (snapshot.thumbnail) {
+        thumb.style.backgroundImage = `url("${snapshot.thumbnail}")`;
+      } else {
+        thumb.textContent = `${index + 1}`;
+      }
+
+      thumb.addEventListener('click', () => {
+        stopDebugAnimationPlayback(false);
+        applyDebugSceneState(snapshot.state);
+        showDebugStatus(`Snapshot ${index + 1} aplicado.`);
+      });
+
+      const label = document.createElement('div');
+      label.className = 'debug-snapshot__label';
+      label.textContent = `#${index + 1}`;
+
+      const remove = document.createElement('button');
+      remove.className = 'debug-snapshot__remove';
+      remove.type = 'button';
+      remove.title = `Excluir snapshot ${index + 1}`;
+      remove.setAttribute('aria-label', `Excluir snapshot ${index + 1}`);
+      remove.textContent = 'x';
+      remove.addEventListener('click', () => {
+        stopDebugAnimationPlayback(false);
+        animation.snapshots = animation.snapshots.filter((itemSnapshot) => itemSnapshot.id !== snapshot.id);
+        animation.snapshots.forEach((itemSnapshot, nextIndex) => {
+          itemSnapshot.label = `${nextIndex + 1}`;
+        });
+        saveDebugState({ animations: debugState.animations });
+        renderAnimationUi();
+        showDebugStatus('Snapshot excluido.');
+      });
+
+      item.append(thumb, label, remove);
+      timelineTrack.appendChild(item);
+
+      if (index < animation.snapshots.length - 1) {
+        timelineTrack.appendChild(createDurationControl(animation, snapshot, index));
+      }
+    });
+  }
+
+  function createDurationControl(animation, snapshot, index) {
+    const wrapper = document.createElement('label');
+    wrapper.className = 'debug-duration';
+
+    const text = document.createElement('span');
+    text.textContent = 'Tempo';
+
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = '0.05';
+    input.max = '60';
+    input.step = '0.05';
+    input.value = normalizeSnapshotDuration(snapshot.duration).toFixed(2);
+    input.title = `Tempo do snapshot ${index + 1} ate o proximo`;
+
+    input.addEventListener('change', () => {
+      snapshot.duration = normalizeSnapshotDuration(Number(input.value));
+      saveDebugState({ animations: debugState.animations });
+      renderAnimationUi();
+    });
+
+    wrapper.append(text, input);
+    return wrapper;
+  }
+
   function positionPanel(node) {
-    const width = 320;
+    const width = debugState.activeDebugTab === 'animation' ? 720 : debugState.activeDebugTab === 'layers' ? 360 : 320;
     const height = 260;
     const x = Number.isFinite(debugState.panelX) ? debugState.panelX : window.innerWidth - width - 18;
     const y = Number.isFinite(debugState.panelY) ? debugState.panelY : window.innerHeight - height - 18;
     node.style.left = `${THREE.MathUtils.clamp(x, 12, window.innerWidth - 120)}px`;
     node.style.top = `${THREE.MathUtils.clamp(y, 12, window.innerHeight - 80)}px`;
+    requestAnimationFrame(() => clampPanelToViewport(node));
+  }
+
+  function clampPanelToViewport(node) {
+    const x = THREE.MathUtils.clamp(node.offsetLeft, 8, Math.max(8, window.innerWidth - node.offsetWidth - 8));
+    const y = THREE.MathUtils.clamp(node.offsetTop, 8, Math.max(8, window.innerHeight - node.offsetHeight - 8));
+    node.style.left = `${x}px`;
+    node.style.top = `${y}px`;
   }
 
   window.updateDebugCameraInfo = () => {
@@ -1986,7 +3469,6 @@ function setupKeyboardCameraPan() {
 
     event.preventDefault();
     keyboardPanKeys.delete(event.key);
-    scheduleCameraSave();
   });
 
   window.addEventListener('blur', () => {
@@ -2030,7 +3512,6 @@ function updateKeyboardCameraPan(delta) {
   camera.position.add(cameraMove);
   controls.target.add(cameraMove);
   useSavedCamera = true;
-  scheduleCameraSave();
 }
 
 function isCameraPanKey(key) {
