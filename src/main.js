@@ -1,294 +1,1386 @@
-import "./styles.css";
-import {
-  bankCapture,
-  confirmCapture,
-  createInitialState,
-  GAME_CONSTANTS,
-  getGameView,
-  restartGame,
-  rollFish,
-  toggleFishSelection
-} from "./game.js";
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import './styles.css';
 
-const app = document.querySelector("#app");
-let state = createInitialState();
+const app = document.querySelector('#app');
+const isLocalDebug = import.meta.env.DEV || ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
+const debugStorageKey = 'futebol-embaixadinha:debug';
+const debugObjectsVersion = 2;
+const debugState = loadDebugState();
 
-function statusText(status) {
-  const labels = {
-    idle: "Pronto para arremessar",
-    selecting: "Selecione os peixes para puxar",
-    decision: "Guardar captura ou arriscar",
-    won: "Fase vencida",
-    lost: "Fase perdida"
+const scene = new THREE.Scene();
+const textureLoader = new THREE.TextureLoader();
+const skyTexture = textureLoader.load('/assets/sunset-sky.webp');
+skyTexture.colorSpace = THREE.SRGBColorSpace;
+scene.background = skyTexture;
+
+const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 0.1, 100);
+const cameraPosition = new THREE.Vector3(0.51, 1.7, 10.67);
+const cameraTarget = new THREE.Vector3(0, -0.13, 0);
+const cameraOffset = new THREE.Vector3().subVectors(cameraPosition, cameraTarget);
+let useSavedCamera = Boolean(debugState.camera);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+app.appendChild(renderer.domElement);
+
+const clock = new THREE.Clock();
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.enablePan = false;
+controls.minDistance = 2.5;
+controls.maxDistance = 32;
+controls.maxPolarAngle = Math.PI * 0.48;
+controls.target.copy(cameraTarget);
+
+const keyboardPanKeys = new Set();
+const cameraMove = new THREE.Vector3();
+const cameraForward = new THREE.Vector3();
+const cameraRight = new THREE.Vector3();
+const cameraUp = new THREE.Vector3();
+let cameraSaveTimer = 0;
+let objectSaveTimer = 0;
+
+const platform = new THREE.Group();
+scene.add(platform);
+
+const gridColumns = 20;
+const gridRows = 10;
+const heightCells = 12;
+const cellSize = 0.84;
+const platformWidth = cellSize * gridColumns;
+const platformDepth = cellSize * gridRows;
+const platformHeight = cellSize * heightCells;
+const topY = 0;
+const bottomY = -platformHeight;
+
+const waterVolumeGeometry = new THREE.BoxGeometry(platformWidth, platformHeight, platformDepth);
+const baseMaterial = makeWaterVolumeMaterial(platformDepth, platformHeight);
+const base = new THREE.Mesh(waterVolumeGeometry, baseMaterial);
+base.position.y = -platformHeight / 2;
+base.renderOrder = 1.8;
+base.castShadow = true;
+base.receiveShadow = true;
+platform.add(base);
+
+const underwaterCurtain = new THREE.Mesh(
+  new THREE.PlaneGeometry(platformWidth * 1.04, platformHeight * 1.04, 80, 36),
+  makeUnderwaterCurtainMaterial(platformHeight)
+);
+underwaterCurtain.position.set(0, -platformHeight / 2, -platformDepth / 2 - 0.012);
+underwaterCurtain.renderOrder = 1.6;
+platform.add(underwaterCurtain);
+
+const waterTopMaterial = makeWaterTopMaterial();
+const waterTop = new THREE.Mesh(
+  new THREE.PlaneGeometry(platformWidth, platformDepth, 120, 120),
+  waterTopMaterial
+);
+waterTop.rotation.x = -Math.PI / 2;
+waterTop.position.y = topY + 0.025;
+waterTop.renderOrder = 2;
+platform.add(waterTop);
+
+const waterEdgeFoamMaterial = makeWaterEdgeFoamMaterial();
+const waterEdgeFoam = new THREE.Mesh(
+  new THREE.PlaneGeometry(platformWidth * 0.96, 0.22, 90, 1),
+  waterEdgeFoamMaterial
+);
+waterEdgeFoam.position.set(0, topY + 0.035, platformDepth / 2 + 0.018);
+waterEdgeFoam.renderOrder = 5;
+platform.add(waterEdgeFoam);
+
+const ridgeTexture = textureLoader.load('/assets/background-ridge.webp');
+ridgeTexture.colorSpace = THREE.SRGBColorSpace;
+ridgeTexture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+ridgeTexture.minFilter = THREE.LinearMipmapLinearFilter;
+ridgeTexture.magFilter = THREE.LinearFilter;
+
+const ridgeWidth = platformWidth * 1.18;
+const ridgeHeight = ridgeWidth * (315 / 1672);
+const backgroundRidge = new THREE.Mesh(
+  new THREE.PlaneGeometry(ridgeWidth, ridgeHeight, 1, 1),
+  new THREE.MeshBasicMaterial({
+    map: ridgeTexture,
+    transparent: true,
+    alphaTest: 0.03,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  })
+);
+const ridgeTransform = getSavedObjectTransform('backgroundRidge', {
+  x: 0.6793,
+  y: 1.8758,
+  z: -4.4903,
+  scale: 1.0729,
+  rotationZ: 0,
+});
+applyRidgeVisualTransform();
+backgroundRidge.renderOrder = 1.5;
+platform.add(backgroundRidge);
+
+const boatTexture = textureLoader.load('/assets/boat-fish.webp');
+boatTexture.colorSpace = THREE.SRGBColorSpace;
+boatTexture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+boatTexture.minFilter = THREE.LinearMipmapLinearFilter;
+boatTexture.magFilter = THREE.LinearFilter;
+
+const boatHeight = 1.28;
+const boatWidth = boatHeight * (1305 / 600);
+const boatGeometry = new THREE.PlaneGeometry(boatWidth, boatHeight, 1, 1);
+const boatMaterial = makeBoatMaterial(boatTexture);
+const boat = new THREE.Mesh(boatGeometry, boatMaterial);
+boat.renderOrder = 6;
+platform.add(boat);
+const boatTransform = getSavedObjectTransform('boat', {
+  x: 0.84,
+  y: 0.42,
+  z: 2.94,
+  scale: 1.3252,
+  rotationZ: 0,
+});
+
+const boatFoamMaterial = makeBoatFoamMaterial();
+const boatFoam = new THREE.Mesh(
+  new THREE.PlaneGeometry(boatWidth * 1.02, 0.24, 1, 1),
+  boatFoamMaterial
+);
+boatFoam.position.set(0.02, topY - 0.005, 0.9);
+boatFoam.renderOrder = 10;
+platform.add(boatFoam);
+const boatFoamBaseY = boatFoam.position.y;
+const boatFoamOffset = new THREE.Vector3(0.02, 0, 0.2);
+applyBoatVisualTransform(0, 0);
+
+const editableObjects = [
+  {
+    id: 'boat',
+    mesh: boat,
+    transform: boatTransform,
+    width: boatWidth,
+    height: boatHeight,
+    apply: applyBoatVisualTransform,
+  },
+  {
+    id: 'backgroundRidge',
+    mesh: backgroundRidge,
+    transform: ridgeTransform,
+    width: ridgeWidth,
+    height: ridgeHeight,
+    apply: applyRidgeVisualTransform,
+  },
+];
+const objectEditor = createObjectEditor();
+
+const edgeMaterial = new THREE.LineBasicMaterial({
+  color: 0x061d22,
+  transparent: true,
+  opacity: 0.72,
+});
+
+const faceLines = new THREE.Group();
+faceLines.renderOrder = 3;
+faceLines.add(makeHorizontalGrid(platformWidth, platformDepth, topY + 0.075, gridColumns, gridRows, edgeMaterial));
+faceLines.add(makeHorizontalGrid(platformWidth, platformDepth, bottomY - 0.006, gridColumns, gridRows, edgeMaterial));
+faceLines.add(makeDepthFaceGrid(platformWidth, platformHeight, platformDepth / 2 + 0.006, gridColumns, heightCells, edgeMaterial));
+faceLines.add(makeDepthFaceGrid(platformWidth, platformHeight, -platformDepth / 2 - 0.006, gridColumns, heightCells, edgeMaterial));
+faceLines.add(makeWidthFaceGrid(platformDepth, platformHeight, platformWidth / 2 + 0.006, gridRows, heightCells, edgeMaterial));
+faceLines.add(makeWidthFaceGrid(platformDepth, platformHeight, -platformWidth / 2 - 0.006, gridRows, heightCells, edgeMaterial));
+faceLines.visible = debugState.gridVisible;
+platform.add(faceLines);
+
+const outline = new THREE.LineSegments(
+  new THREE.EdgesGeometry(waterVolumeGeometry, 20),
+  new THREE.LineBasicMaterial({
+    color: 0x052025,
+    transparent: true,
+    opacity: 0.82,
+  })
+);
+outline.position.y = -platformHeight / 2;
+outline.renderOrder = 4;
+outline.visible = debugState.gridVisible;
+platform.add(outline);
+
+const ambient = new THREE.HemisphereLight(0xfff1dc, 0x8b4a1c, 1.8);
+scene.add(ambient);
+
+const keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
+keyLight.position.set(4, 7, 5);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(1024, 1024);
+scene.add(keyLight);
+
+const fillLight = new THREE.DirectionalLight(0xffb15f, 0.8);
+fillLight.position.set(-5, 3, -2);
+scene.add(fillLight);
+
+if (useSavedCamera) {
+  restoreCamera(debugState.camera);
+}
+
+if (isLocalDebug) {
+  setupDebugPanel();
+}
+
+function makeWaterTopMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uDeepColor: { value: new THREE.Color(0x138d96) },
+      uLightColor: { value: new THREE.Color(0xa6fff0) },
+      uFoamColor: { value: new THREE.Color(0xe8fff4) },
+    },
+    vertexShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      varying float vWave;
+
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        float waveA = sin((p.x * 3.5) + (uTime * 1.4));
+        float waveB = sin((p.y * 4.2) - (uTime * 1.1));
+        float waveC = sin(((p.x + p.y) * 5.5) + (uTime * 0.8));
+        vWave = (waveA + waveB + waveC) / 3.0;
+        p.z += vWave * 0.035;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uDeepColor;
+      uniform vec3 uLightColor;
+      uniform vec3 uFoamColor;
+      varying vec2 vUv;
+      varying float vWave;
+
+      void main() {
+        float streakA = sin((vUv.x * 34.0) + (vUv.y * 8.0) + uTime * 0.8);
+        float streakB = sin((vUv.x * 18.0) - (vUv.y * 12.0) - uTime * 0.55);
+        float highlight = smoothstep(0.88, 1.0, streakA) * 0.09;
+        highlight += smoothstep(0.94, 1.0, streakB) * 0.04;
+        float softWave = vWave * 0.5 + 0.5;
+        vec3 water = mix(uDeepColor, uLightColor, softWave * 0.45 + 0.18);
+        water = mix(water, uFoamColor, highlight);
+        gl_FragColor = vec4(water, 0.78);
+      }
+    `,
+  });
+}
+
+function makeWaterVolumeMaterial(depth, height) {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uCellSize: { value: cellSize },
+      uHalfDepth: { value: depth / 2 },
+      uHalfHeight: { value: height / 2 },
+      uNearColor: { value: new THREE.Color(0x2fb8b3) },
+      uFogColor: { value: new THREE.Color(0x356f58) },
+      uDeepColor: { value: new THREE.Color(0x234f43) },
+    },
+    vertexShader: `
+      varying vec3 vLocalPosition;
+
+      void main() {
+        vLocalPosition = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uCellSize;
+      uniform float uHalfDepth;
+      uniform float uHalfHeight;
+      uniform vec3 uNearColor;
+      uniform vec3 uFogColor;
+      uniform vec3 uDeepColor;
+      varying vec3 vLocalPosition;
+
+      void main() {
+        float cellsFromFront = (uHalfDepth - vLocalPosition.z) / uCellSize;
+        float cellsFromSurface = (uHalfHeight - vLocalPosition.y) / uCellSize;
+
+        float distanceFog = smoothstep(5.0, 8.0, cellsFromFront);
+        float depthFog = smoothstep(0.8, 4.8, cellsFromSurface);
+        float fog = max(distanceFog, depthFog * 0.82);
+
+        vec3 color = mix(uNearColor, uFogColor, fog);
+        color = mix(color, uDeepColor, depthFog * 0.34);
+
+        float alpha = mix(0.38, 0.9, fog);
+        gl_FragColor = vec4(color, alpha);
+      }
+    `,
+  });
+}
+
+function makeUnderwaterCurtainMaterial(height) {
+  return new THREE.ShaderMaterial({
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uHalfHeight: { value: height / 2 },
+      uSurfaceColor: { value: new THREE.Color(0x146a64) },
+      uMidColor: { value: new THREE.Color(0x124b39) },
+      uDeepColor: { value: new THREE.Color(0x0b2d20) },
+    },
+    vertexShader: `
+      varying vec3 vLocalPosition;
+
+      void main() {
+        vLocalPosition = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uHalfHeight;
+      uniform vec3 uSurfaceColor;
+      uniform vec3 uMidColor;
+      uniform vec3 uDeepColor;
+      varying vec3 vLocalPosition;
+
+      void main() {
+        float depthFromSurface = clamp((uHalfHeight - vLocalPosition.y) / (uHalfHeight * 2.0), 0.0, 1.0);
+        float depthFog = smoothstep(0.0, 0.72, depthFromSurface);
+        float deepFog = smoothstep(0.38, 1.0, depthFromSurface);
+
+        vec3 color = mix(uSurfaceColor, uMidColor, depthFog);
+        color = mix(color, uDeepColor, deepFog * 0.56);
+
+        gl_FragColor = vec4(color, 1.0);
+      }
+    `,
+  });
+}
+
+function makeWaterEdgeFoamMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uFoamColor: { value: new THREE.Color(0xe8fff4) },
+      uSoftColor: { value: new THREE.Color(0x9ffff0) },
+    },
+    vertexShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      varying float vWave;
+
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        float waveA = sin((p.x * 3.5) + (uTime * 1.4));
+        float waveB = sin((p.x * 7.2) - (uTime * 0.9));
+        vWave = waveA * 0.65 + waveB * 0.35;
+        p.y += vWave * 0.035;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uFoamColor;
+      uniform vec3 uSoftColor;
+      varying vec2 vUv;
+      varying float vWave;
+
+      void main() {
+        float center = 0.55 + vWave * 0.12;
+        float mainLine = 1.0 - smoothstep(0.025, 0.16, abs(vUv.y - center));
+        float lowerLine = 1.0 - smoothstep(0.02, 0.11, abs(vUv.y - center + 0.18));
+        float broken = sin(vUv.x * 52.0 + uTime * 1.15) * 0.5 + 0.5;
+        float smallRipples = smoothstep(0.58, 1.0, broken) * 0.42;
+        float edgeFade = smoothstep(0.0, 0.05, vUv.x) * smoothstep(1.0, 0.95, vUv.x);
+        float alpha = (mainLine * 0.82 + lowerLine * smallRipples * 0.55) * edgeFade;
+        vec3 color = mix(uSoftColor, uFoamColor, mainLine);
+        gl_FragColor = vec4(color, alpha);
+      }
+    `,
+  });
+}
+
+function makeBoatMaterial(texture) {
+  return new THREE.MeshBasicMaterial({
+    map: texture,
+    transparent: true,
+    side: THREE.DoubleSide,
+    alphaTest: 0.08,
+    depthWrite: true,
+  });
+}
+
+function makeBoatFoamMaterial() {
+  const texture = makeBoatFoamTexture();
+  return new THREE.MeshBasicMaterial({
+    map: texture,
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    opacity: 0.92,
+    side: THREE.DoubleSide,
+  });
+}
+
+function makeBoatFoamTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  drawFoamStroke(ctx, 72, 0.86, 5, 0);
+  drawFoamStroke(ctx, 86, 0.58, 3, 1.6);
+  drawFoamStroke(ctx, 58, 0.42, 2, 3.1);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function drawFoamStroke(ctx, baseY, alpha, width, phase) {
+  ctx.strokeStyle = `rgba(226, 255, 245, ${alpha})`;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+
+  for (let x = 30; x <= 994; x += 12) {
+    const y = baseY + Math.sin(x * 0.026 + phase) * 7 + Math.sin(x * 0.071 + phase) * 3;
+    if (x === 30) {
+      ctx.moveTo(x, y);
+    } else {
+      ctx.lineTo(x, y);
+    }
+  }
+
+  ctx.stroke();
+
+  for (let i = 0; i < 18; i += 1) {
+    const x = 70 + i * 52 + Math.sin(i * 2.2 + phase) * 14;
+    const y = baseY + 4 + Math.sin(i * 1.8 + phase) * 12;
+    const size = 2 + (i % 3);
+    ctx.globalAlpha = alpha * 0.48;
+    ctx.fillStyle = '#e4fff7';
+    ctx.beginPath();
+    ctx.ellipse(x, y, size * 1.8, size * 0.55, Math.sin(i) * 0.7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+}
+
+function makeHorizontalGrid(width, depth, y, columns, rows, material) {
+  const positions = [];
+  const left = -width / 2;
+  const right = width / 2;
+  const back = -depth / 2;
+  const front = depth / 2;
+
+  for (let i = 1; i < columns; i += 1) {
+    const x = left + (width / columns) * i;
+    positions.push(x, y, back, x, y, front);
+  }
+
+  for (let i = 1; i < rows; i += 1) {
+    const z = back + (depth / rows) * i;
+    positions.push(left, y, z, right, y, z);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  return new THREE.LineSegments(geometry, material);
+}
+
+function makeDepthFaceGrid(width, height, z, columns, levels, material) {
+  const positions = [];
+  const left = -width / 2;
+
+  for (let i = 1; i < columns; i += 1) {
+    const x = left + (width / columns) * i;
+    positions.push(x, bottomY, z, x, topY, z);
+  }
+
+  for (let i = 1; i < levels; i += 1) {
+    const y = topY - (height / levels) * i;
+    positions.push(left, y, z, -left, y, z);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  return new THREE.LineSegments(geometry, material);
+}
+
+function makeWidthFaceGrid(depth, height, x, rows, levels, material) {
+  const positions = [];
+  const back = -depth / 2;
+  const front = depth / 2;
+
+  for (let i = 1; i < rows; i += 1) {
+    const z = back + (depth / rows) * i;
+    positions.push(x, bottomY, z, x, topY, z);
+  }
+
+  for (let i = 1; i < levels; i += 1) {
+    const y = topY - (height / levels) * i;
+    positions.push(x, y, back, x, y, front);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  return new THREE.LineSegments(geometry, material);
+}
+
+function resize() {
+  const aspect = window.innerWidth / window.innerHeight;
+  const cameraScale = aspect < 1 ? THREE.MathUtils.clamp((1 / aspect) * 2, 2.2, 5) : 1;
+  const controlScale = aspect < 1 ? cameraScale : 1.72;
+
+  camera.aspect = aspect;
+  if (!useSavedCamera) {
+    camera.position.copy(cameraTarget).addScaledVector(cameraOffset, cameraScale);
+    camera.lookAt(cameraTarget);
+    controls.target.copy(cameraTarget);
+  }
+  camera.updateProjectionMatrix();
+  controls.minDistance = 2.35 * controlScale;
+  controls.maxDistance = 22 * controlScale;
+  controls.update();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
+
+window.addEventListener('resize', resize);
+setupKeyboardCameraPan();
+resize();
+
+function animate() {
+  const delta = Math.min(clock.getDelta(), 0.05);
+
+  waterTopMaterial.uniforms.uTime.value = clock.elapsedTime;
+  waterEdgeFoamMaterial.uniforms.uTime.value = clock.elapsedTime;
+  updateBoatBob(clock.elapsedTime);
+  updateKeyboardCameraPan(delta);
+  controls.update();
+  updateDebugCameraInfo();
+  updateObjectEditorOverlay();
+  renderer.render(scene, camera);
+  requestAnimationFrame(animate);
+}
+
+animate();
+
+function updateBoatBob(time) {
+  const bob = Math.sin(time * 0.9) * 0.035 + Math.sin(time * 1.55 + 0.8) * 0.012;
+  const tilt = Math.sin(time * 0.72 + 0.4) * 0.018;
+
+  applyBoatVisualTransform(bob, tilt);
+}
+
+function applyBoatVisualTransform(bob, tilt) {
+  const scale = boatTransform.scale;
+  boat.position.set(boatTransform.x, boatTransform.y + bob, boatTransform.z);
+  boat.rotation.z = boatTransform.rotationZ + tilt;
+  boat.scale.setScalar(scale);
+
+  boatFoam.position.set(
+    boatTransform.x + boatFoamOffset.x * scale,
+    boatFoamBaseY + bob * 0.55,
+    boatTransform.z + boatFoamOffset.z * scale
+  );
+  boatFoam.scale.set(scale, 1, 1);
+}
+
+function applyRidgeVisualTransform() {
+  const scale = ridgeTransform.scale;
+  backgroundRidge.position.set(ridgeTransform.x, ridgeTransform.y, ridgeTransform.z);
+  backgroundRidge.rotation.z = ridgeTransform.rotationZ;
+  backgroundRidge.scale.setScalar(scale);
+}
+
+function loadDebugState() {
+  const defaults = {
+    gridVisible: false,
+    objectMoveEnabled: false,
+    objectResizeEnabled: false,
+    objects: {},
+    objectsVersion: debugObjectsVersion,
+    panelOpen: false,
+    panelX: null,
+    panelY: null,
+    camera: null,
   };
 
-  return labels[status] ?? status;
-}
-
-function fishClasses(fish, view) {
-  const classes = ["fish-card", "fish-slot", `fish-face-${fish.face}`];
-
-  if (view.selectedFishIds.includes(fish.id)) {
-    classes.push("is-selected");
+  if (!isLocalDebug) {
+    return defaults;
   }
 
-  return classes.join(" ");
-}
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(debugStorageKey) || '{}');
+    const nextState = { ...defaults, ...saved };
 
-function formatScore(value) {
-  return new Intl.NumberFormat("pt-BR").format(value);
-}
-
-function renderFishSlots(view) {
-  const slots = Array.from({ length: 6 }, (_, index) => view.currentFish[index] ?? null);
-
-  return slots.map((fish, index) => {
-    if (!fish) {
-      return `
-        <div class="fish-slot is-empty">
-          <span class="fish-thumb" aria-hidden="true"></span>
-          <span>
-            <strong>Slot ${index + 1}</strong>
-            <small>Peixe + tamanho</small>
-          </span>
-        </div>
-      `;
+    if (nextState.objectsVersion !== debugObjectsVersion) {
+      nextState.objects = {};
+      nextState.objectsVersion = debugObjectsVersion;
+      window.localStorage.setItem(debugStorageKey, JSON.stringify(nextState));
     }
 
-    return `
-      <button class="${fishClasses(fish, view)}" data-action="toggle-fish" data-fish-id="${fish.id}" type="button">
-        <span class="fish-thumb">
-          <span class="fish-number">${fish.face}</span>
-        </span>
-        <span>
-          <strong>Slot ${index + 1}</strong>
-          <small>${fish.name}</small>
-        </span>
-      </button>
-    `;
-  }).join("");
+    return nextState;
+  } catch {
+    return defaults;
+  }
 }
 
-function renderHints(view) {
-  if (view.captureHints.length === 0) {
-    return '<li>Nenhuma captura valida neste arremesso.</li>';
-  }
-
-  return view.captureHints.map((hint) => `
-    <li>
-      <strong>${hint.score}</strong>
-      <span>${hint.label}</span>
-    </li>
-  `).join("");
-}
-
-function renderLog(view) {
-  return view.messageLog.map((message) => `<li>${message}</li>`).join("");
-}
-
-function render() {
-  const view = getGameView(state);
-  const progress = Math.min(100, Math.round((view.securedScore / view.phaseTarget) * 100));
-
-  app.innerHTML = `
-    <main class="game-shell">
-      <header class="top-hud" aria-label="Resumo do teste">
-        <button class="icon-tile menu-tile" type="button" aria-label="Menu">
-          <span class="hamburger" aria-hidden="true"><i></i><i></i><i></i></span>
-          <span>Menu</span>
-        </button>
-
-        <section class="day-tile" aria-label="Tempo da rodada">
-          <span>Dia 4</span>
-          <strong>09:30</strong>
-        </section>
-
-        <section class="metric-tile">
-          <span>Meta</span>
-          <strong data-testid="target">${formatScore(view.phaseTarget)}</strong>
-        </section>
-
-        <section class="metric-tile">
-          <span>Pontuacao</span>
-          <strong data-testid="secured">${formatScore(view.securedScore)}</strong>
-        </section>
-
-        <section class="metric-tile">
-          <span>Turnos</span>
-          <strong data-testid="turns">${view.turnsRemaining}</strong>
-        </section>
-
-        <div class="top-spacer" aria-hidden="true"></div>
-
-        <button class="icon-tile" type="button" aria-label="Guia">
-          <span class="book-icon" aria-hidden="true"></span>
-          <span>Guia</span>
-        </button>
-
-        <button class="icon-tile gear-tile" type="button" aria-label="Configuracoes">
-          <span class="gear-icon" aria-hidden="true"></span>
-          <span>Configuracoes</span>
-        </button>
-      </header>
-
-      <div class="progress-track" aria-label="Progresso ate a meta">
-        <span style="width: ${progress}%"></span>
-      </div>
-
-      <section class="playtest-board">
-        <aside class="caught-panel">
-          <h2>Peixes capturados</h2>
-
-          <div class="fish-list" data-testid="fish-row">
-            ${renderFishSlots(view)}
-          </div>
-
-          <details class="hint-drawer" open>
-            <summary>Lista expansivel</summary>
-            <ul class="hint-list" data-testid="hints">${renderHints(view)}</ul>
-          </details>
-        </aside>
-
-        <section class="pond-panel" aria-label="Area principal de pesca">
-          <div class="water-line">
-            <span>Superficie da agua</span>
-          </div>
-
-          <div class="line-rig" aria-hidden="true">
-            <span class="bobber"></span>
-            <span class="line"></span>
-            <span class="hook">J</span>
-          </div>
-
-          <div class="pond-copy">
-            <h1>Area do jogo / pesca</h1>
-            <p>(area principal de gameplay)</p>
-          </div>
-
-          <div class="status-pill" data-testid="status">${statusText(view.status)}</div>
-
-          <section class="selection-panel" aria-label="Selecao atual">
-            <h2 data-testid="selection-label">${view.selectionLabel}</h2>
-            <p class="selection-score" data-testid="selection-score">${view.selectionScore} ponto(s)</p>
-          </section>
-        </section>
-
-        <aside class="equipment-column">
-          <section class="equipment-panel">
-            <h2>Equipamento</h2>
-            <div class="gear-list">
-              <article>
-                <span class="gear-thumb"></span>
-                <div>
-                  <strong>Vara</strong>
-                  <span class="gear-meter"><i></i><i></i><i></i><i></i></span>
-                  <small>Nivel / Status</small>
-                </div>
-              </article>
-              <article>
-                <span class="gear-thumb"></span>
-                <div>
-                  <strong>Linha</strong>
-                  <span class="gear-meter"><i></i><i></i><i></i><i></i></span>
-                  <small>Nivel / Status</small>
-                </div>
-              </article>
-              <article data-testid="risk">
-                <span class="gear-thumb"></span>
-                <div>
-                  <strong>Isca</strong>
-                  <span class="gear-meter"><i></i><i></i><i></i><i></i></span>
-                  <small>Risco ${view.risk.level}: ${view.risk.chance}</small>
-                </div>
-              </article>
-            </div>
-          </section>
-
-          <section class="bucket-panel">
-            <span class="gear-thumb"></span>
-            <div>
-              <h2>Balde</h2>
-              <strong><span data-testid="basket">${formatScore(view.basketScore)}</span> / 10</strong>
-              <small>Capacidade</small>
-            </div>
-          </section>
-        </aside>
-      </section>
-
-      <section class="actions" aria-label="Acoes do turno">
-        <button data-action="roll" type="button" ${view.canRoll ? "" : "disabled"}>Arremessar</button>
-        <button data-action="confirm" type="button" ${view.canConfirmCapture ? "" : "disabled"}>Puxar peixes</button>
-        <button data-action="bank" type="button" ${view.canBank ? "" : "disabled"}>Guardar captura</button>
-        <button data-action="risk" type="button" ${view.canRisk ? "" : "disabled"}>Arriscar</button>
-        <button class="quiet" data-action="restart" type="button">Reiniciar</button>
-      </section>
-
-      <section class="log-panel">
-        <h2>Log da pescaria</h2>
-        <ol data-testid="log">${renderLog(view)}</ol>
-      </section>
-    </main>
-  `;
-}
-
-function dispatch(action, target) {
-  if (action === "roll" || action === "risk") {
-    state = rollFish(state);
-  }
-
-  if (action === "confirm") {
-    state = confirmCapture(state);
-  }
-
-  if (action === "bank") {
-    state = bankCapture(state);
-  }
-
-  if (action === "restart") {
-    state = restartGame();
-  }
-
-  if (action === "toggle-fish") {
-    state = toggleFishSelection(state, Number(target.dataset.fishId));
-  }
-
-  render();
-}
-
-app.addEventListener("click", (event) => {
-  const target = event.target.closest("[data-action]");
-
-  if (!target) {
+function saveDebugState(nextState) {
+  if (!isLocalDebug) {
     return;
   }
 
-  dispatch(target.dataset.action, target);
-});
+  Object.assign(debugState, nextState);
+  window.localStorage.setItem(debugStorageKey, JSON.stringify(debugState));
+}
 
-window.gameDebug = {
-  getState: () => structuredClone(state),
-  setFish: (faces) => {
-    state = {
-      ...state,
-      status: "selecting",
-      currentFish: faces.map((face, index) => ({
-        id: 1000 + index,
-        face,
-        name: GAME_CONSTANTS.faceNames[face]
-      })),
-      selectedFishIds: [],
-      nextFishId: 1000 + faces.length,
-      perfectShoal: false
-    };
-    render();
-  },
-  setState: (nextState) => {
-    state = {
-      ...state,
-      ...nextState
-    };
-    render();
+function getSavedObjectTransform(id, defaults) {
+  const saved = debugState.objects?.[id] || {};
+  return normalizeObjectTransform({ ...defaults, ...saved }, defaults);
+}
+
+function normalizeObjectTransform(value, defaults) {
+  return {
+    x: Number.isFinite(value.x) ? value.x : defaults.x,
+    y: Number.isFinite(value.y) ? value.y : defaults.y,
+    z: Number.isFinite(value.z) ? value.z : defaults.z,
+    scale: Number.isFinite(value.scale) ? THREE.MathUtils.clamp(value.scale, 0.18, 4) : defaults.scale,
+    rotationZ: Number.isFinite(value.rotationZ) ? value.rotationZ : defaults.rotationZ,
+  };
+}
+
+function saveObjectTransformsSoon() {
+  if (!isLocalDebug) {
+    return;
   }
-};
 
-render();
+  window.clearTimeout(objectSaveTimer);
+  objectSaveTimer = window.setTimeout(() => {
+    saveObjectTransforms();
+  }, 180);
+}
+
+function saveObjectTransforms() {
+  const objects = { ...(debugState.objects || {}) };
+
+  editableObjects.forEach((editableObject) => {
+    objects[editableObject.id] = serializeObjectTransform(editableObject.transform);
+  });
+
+  saveDebugState({ objects });
+}
+
+function serializeObjectTransform(transform) {
+  return {
+    x: roundTransformValue(transform.x),
+    y: roundTransformValue(transform.y),
+    z: roundTransformValue(transform.z),
+    scale: roundTransformValue(transform.scale),
+    rotationZ: roundTransformValue(transform.rotationZ),
+  };
+}
+
+function roundTransformValue(value) {
+  return Number(value.toFixed(4));
+}
+
+function scheduleCameraSave() {
+  if (!isLocalDebug) {
+    return;
+  }
+
+  window.clearTimeout(cameraSaveTimer);
+  cameraSaveTimer = window.setTimeout(() => {
+    saveDebugState({ camera: serializeCamera() });
+  }, 250);
+}
+
+function serializeCamera() {
+  return {
+    position: camera.position.toArray(),
+    target: controls.target.toArray(),
+    zoom: camera.zoom,
+  };
+}
+
+function restoreCamera(savedCamera) {
+  if (!savedCamera?.position || !savedCamera?.target) {
+    return;
+  }
+
+  camera.position.fromArray(savedCamera.position);
+  controls.target.fromArray(savedCamera.target);
+  camera.zoom = savedCamera.zoom || 1;
+  camera.lookAt(controls.target);
+  camera.updateProjectionMatrix();
+  controls.update();
+}
+
+function getCameraDebugInfo() {
+  const offset = camera.position.clone().sub(controls.target);
+  const spherical = new THREE.Spherical().setFromVector3(offset);
+  return {
+    position: camera.position,
+    target: controls.target,
+    distance: offset.length(),
+    polarDeg: THREE.MathUtils.radToDeg(spherical.phi),
+    azimuthDeg: THREE.MathUtils.radToDeg(spherical.theta),
+  };
+}
+
+function formatVector(vector) {
+  return `${vector.x.toFixed(2)}, ${vector.y.toFixed(2)}, ${vector.z.toFixed(2)}`;
+}
+
+function createObjectEditor() {
+  const editor = {
+    moveEnabled: Boolean(debugState.objectMoveEnabled),
+    resizeEnabled: Boolean(debugState.objectResizeEnabled),
+    selected: null,
+    dragging: null,
+    resizing: null,
+    overlay: null,
+    setMoveEnabled,
+    setResizeEnabled,
+    applyLocalChanges,
+    copyProperties,
+    getExportText,
+  };
+
+  if (!isLocalDebug) {
+    return editor;
+  }
+
+  editor.overlay = document.createElement('div');
+  editor.overlay.className = 'object-selection';
+  editor.overlay.hidden = true;
+  editor.overlay.innerHTML = `
+    <button class="object-selection__handle object-selection__handle--nw" type="button" data-corner="nw" aria-label="Redimensionar canto superior esquerdo"></button>
+    <button class="object-selection__handle object-selection__handle--ne" type="button" data-corner="ne" aria-label="Redimensionar canto superior direito"></button>
+    <button class="object-selection__handle object-selection__handle--sw" type="button" data-corner="sw" aria-label="Redimensionar canto inferior esquerdo"></button>
+    <button class="object-selection__handle object-selection__handle--se" type="button" data-corner="se" aria-label="Redimensionar canto inferior direito"></button>
+  `;
+  document.body.appendChild(editor.overlay);
+
+  renderer.domElement.addEventListener('pointerdown', handleObjectPointerDown);
+  window.addEventListener('pointermove', handleObjectPointerMove);
+  window.addEventListener('pointerup', handleObjectPointerUp);
+  window.addEventListener('blur', stopObjectInteraction);
+
+  editor.overlay.querySelectorAll('.object-selection__handle').forEach((handle) => {
+    handle.addEventListener('pointerdown', handleResizePointerDown);
+  });
+
+  document.body.classList.toggle('object-editor-active', editor.moveEnabled);
+
+  if (editor.moveEnabled) {
+    editor.selected = editableObjects[0];
+  }
+
+  editor.overlay.classList.toggle('object-selection--resize', editor.resizeEnabled);
+  return editor;
+
+  function setMoveEnabled(enabled) {
+    editor.moveEnabled = enabled;
+    document.body.classList.toggle('object-editor-active', enabled);
+
+    if (enabled && !editor.selected) {
+      editor.selected = editableObjects[0];
+    }
+
+    if (!enabled) {
+      stopObjectInteraction();
+      editor.selected = null;
+    }
+
+    saveDebugState({ objectMoveEnabled: enabled });
+    updateObjectEditorOverlay();
+  }
+
+  function setResizeEnabled(enabled) {
+    editor.resizeEnabled = enabled;
+    saveDebugState({ objectResizeEnabled: enabled });
+    updateObjectEditorOverlay();
+  }
+
+  function applyLocalChanges() {
+    saveObjectTransforms();
+    return getExportText();
+  }
+
+  async function copyProperties() {
+    const text = getExportText();
+    await navigator.clipboard.writeText(text);
+    return text;
+  }
+
+  function getExportText() {
+    const objects = {};
+
+    editableObjects.forEach((editableObject) => {
+      objects[editableObject.id] = serializeObjectTransform(editableObject.transform);
+    });
+
+    return JSON.stringify(
+      {
+        sceneObjectProperties: objects,
+        grid: {
+          columns: gridColumns,
+          rows: gridRows,
+          cellSize: roundTransformValue(cellSize),
+          snapStep: roundTransformValue(cellSize / 2),
+          snapMode: 'half-cell inside water bounds, free outside',
+        },
+      },
+      null,
+      2
+    );
+  }
+
+  function handleObjectPointerDown(event) {
+    if (!editor.moveEnabled || event.button !== 0) {
+      return;
+    }
+
+    const editableObject = pickEditableObject(event);
+
+    if (!editableObject) {
+      editor.selected = null;
+      updateObjectEditorOverlay();
+      return;
+    }
+
+    const startPoint = getPointerPointOnCameraPlane(event, editableObject.mesh.position);
+
+    if (!startPoint) {
+      return;
+    }
+
+    event.preventDefault();
+    renderer.domElement.setPointerCapture(event.pointerId);
+    controls.enabled = false;
+    editor.selected = editableObject;
+    editor.dragging = {
+      pointerId: event.pointerId,
+      editableObject,
+      startPoint,
+      startTransform: { ...editableObject.transform },
+      plane: getCameraDragPlane(editableObject.mesh.position),
+    };
+    updateObjectEditorOverlay();
+  }
+
+  function handleObjectPointerMove(event) {
+    if (editor.resizing) {
+      updateResize(event);
+      return;
+    }
+
+    if (!editor.dragging || editor.dragging.pointerId !== event.pointerId) {
+      return;
+    }
+
+    const currentPoint = getPointerPointOnPlane(event, editor.dragging.plane);
+
+    if (!currentPoint) {
+      return;
+    }
+
+    event.preventDefault();
+    const { editableObject, startPoint, startTransform } = editor.dragging;
+    const delta = currentPoint.clone().sub(startPoint);
+    const next = snapObjectPosition({
+      x: startTransform.x + delta.x,
+      y: startTransform.y + delta.y,
+      z: startTransform.z + delta.z,
+    });
+
+    editableObject.transform.x = next.x;
+    editableObject.transform.y = next.y;
+    editableObject.transform.z = next.z;
+    editableObject.apply(0, 0);
+    saveObjectTransformsSoon();
+  }
+
+  function handleObjectPointerUp(event) {
+    if (editor.resizing && editor.resizing.pointerId === event.pointerId) {
+      stopObjectInteraction();
+      saveObjectTransforms();
+      return;
+    }
+
+    if (!editor.dragging || editor.dragging.pointerId !== event.pointerId) {
+      return;
+    }
+
+    stopObjectInteraction();
+    saveObjectTransforms();
+  }
+
+  function handleResizePointerDown(event) {
+    if (!editor.moveEnabled || !editor.resizeEnabled || !editor.selected) {
+      return;
+    }
+
+    const center = getScreenPoint(editor.selected.mesh.position);
+
+    if (!center) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    controls.enabled = false;
+    editor.resizing = {
+      pointerId: event.pointerId,
+      editableObject: editor.selected,
+      center,
+      startDistance: Math.max(12, distance2d(center.x, center.y, event.clientX, event.clientY)),
+      startScale: editor.selected.transform.scale,
+    };
+  }
+
+  function updateResize(event) {
+    if (!editor.resizing || editor.resizing.pointerId !== event.pointerId) {
+      return;
+    }
+
+    event.preventDefault();
+    const { editableObject, center, startDistance, startScale } = editor.resizing;
+    const currentDistance = distance2d(center.x, center.y, event.clientX, event.clientY);
+    const nextScale = THREE.MathUtils.clamp(startScale * (currentDistance / startDistance), 0.22, 4);
+    editableObject.transform.scale = nextScale;
+    editableObject.apply(0, 0);
+    saveObjectTransformsSoon();
+  }
+
+  function stopObjectInteraction() {
+    if (editor.dragging) {
+      try {
+        renderer.domElement.releasePointerCapture(editor.dragging.pointerId);
+      } catch {
+        // Pointer capture can already be released by the browser.
+      }
+    }
+
+    editor.dragging = null;
+    editor.resizing = null;
+    controls.enabled = true;
+  }
+}
+
+function pickEditableObject(event) {
+  const raycaster = new THREE.Raycaster();
+  raycaster.setFromCamera(getPointerNdc(event), camera);
+  const hits = raycaster.intersectObjects(
+    editableObjects.map((editableObject) => editableObject.mesh),
+    false
+  );
+
+  if (!hits.length) {
+    return null;
+  }
+
+  return editableObjects.find((editableObject) => editableObject.mesh === hits[0].object) || null;
+}
+
+function getPointerNdc(event) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  return new THREE.Vector2(
+    ((event.clientX - rect.left) / rect.width) * 2 - 1,
+    -(((event.clientY - rect.top) / rect.height) * 2 - 1)
+  );
+}
+
+function getCameraDragPlane(point) {
+  const normal = new THREE.Vector3();
+  camera.getWorldDirection(normal);
+  return new THREE.Plane().setFromNormalAndCoplanarPoint(normal, point);
+}
+
+function getPointerPointOnCameraPlane(event, point) {
+  return getPointerPointOnPlane(event, getCameraDragPlane(point));
+}
+
+function getPointerPointOnPlane(event, plane) {
+  const raycaster = new THREE.Raycaster();
+  const point = new THREE.Vector3();
+  raycaster.setFromCamera(getPointerNdc(event), camera);
+  return raycaster.ray.intersectPlane(plane, point) ? point : null;
+}
+
+function snapObjectPosition(position) {
+  const halfWidth = platformWidth / 2;
+  const halfDepth = platformDepth / 2;
+  const insideWaterFootprint =
+    position.x >= -halfWidth &&
+    position.x <= halfWidth &&
+    position.z >= -halfDepth &&
+    position.z <= halfDepth;
+
+  if (!insideWaterFootprint) {
+    return position;
+  }
+
+  const step = cellSize / 2;
+  const shouldSnapY = position.y >= bottomY - step && position.y <= topY + step * 3;
+
+  return {
+    x: snapToStep(position.x, step),
+    y: shouldSnapY ? snapToStep(position.y, step) : position.y,
+    z: snapToStep(position.z, step),
+  };
+}
+
+function snapToStep(value, step) {
+  return Math.round(value / step) * step;
+}
+
+function distance2d(ax, ay, bx, by) {
+  return Math.hypot(ax - bx, ay - by);
+}
+
+function updateObjectEditorOverlay() {
+  if (!objectEditor?.overlay) {
+    return;
+  }
+
+  const editableObject = objectEditor.selected;
+  const shouldShow = objectEditor.moveEnabled && editableObject;
+  objectEditor.overlay.hidden = !shouldShow;
+
+  if (!shouldShow) {
+    return;
+  }
+
+  editableObject.mesh.updateMatrixWorld(true);
+  const points = [
+    new THREE.Vector3(-editableObject.width / 2, -editableObject.height / 2, 0),
+    new THREE.Vector3(editableObject.width / 2, -editableObject.height / 2, 0),
+    new THREE.Vector3(-editableObject.width / 2, editableObject.height / 2, 0),
+    new THREE.Vector3(editableObject.width / 2, editableObject.height / 2, 0),
+  ]
+    .map((point) => point.applyMatrix4(editableObject.mesh.matrixWorld))
+    .map(getScreenPoint)
+    .filter(Boolean);
+
+  if (points.length !== 4) {
+    objectEditor.overlay.hidden = true;
+    return;
+  }
+
+  const minX = Math.min(...points.map((point) => point.x));
+  const maxX = Math.max(...points.map((point) => point.x));
+  const minY = Math.min(...points.map((point) => point.y));
+  const maxY = Math.max(...points.map((point) => point.y));
+
+  objectEditor.overlay.style.left = `${minX}px`;
+  objectEditor.overlay.style.top = `${minY}px`;
+  objectEditor.overlay.style.width = `${maxX - minX}px`;
+  objectEditor.overlay.style.height = `${maxY - minY}px`;
+  objectEditor.overlay.classList.toggle('object-selection--resize', objectEditor.resizeEnabled);
+}
+
+function getScreenPoint(worldPoint) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  const projected = worldPoint.clone().project(camera);
+
+  if (!Number.isFinite(projected.x) || !Number.isFinite(projected.y)) {
+    return null;
+  }
+
+  return {
+    x: rect.left + ((projected.x + 1) / 2) * rect.width,
+    y: rect.top + ((1 - projected.y) / 2) * rect.height,
+  };
+}
+
+function setupDebugPanel() {
+  let cameraInfoNode;
+
+  const button = document.createElement('button');
+  button.className = 'debug-launcher';
+  button.type = 'button';
+  button.title = 'Abrir debug';
+  button.setAttribute('aria-label', 'Abrir debug');
+  button.textContent = 'D';
+  document.body.appendChild(button);
+
+  const panel = document.createElement('section');
+  panel.className = 'debug-panel';
+  panel.setAttribute('aria-label', 'Debug local');
+  panel.innerHTML = `
+    <header class="debug-panel__header">
+      <strong>Debug local</strong>
+      <button class="debug-panel__minimize" type="button" title="Minimizar" aria-label="Minimizar">_</button>
+    </header>
+    <div class="debug-panel__body">
+      <label class="debug-toggle">
+        <input class="debug-grid-toggle" type="checkbox" />
+        <span>Grade visivel</span>
+      </label>
+      <label class="debug-toggle">
+        <input class="debug-object-move-toggle" type="checkbox" />
+        <span>Movimentar objetos</span>
+      </label>
+      <label class="debug-toggle debug-toggle--nested">
+        <input class="debug-object-resize-toggle" type="checkbox" />
+        <span>Redimensionar</span>
+      </label>
+      <div class="debug-readout" aria-live="polite"></div>
+      <div class="debug-actions">
+        <button class="debug-apply-objects" type="button">Aplicar</button>
+        <button class="debug-copy-objects" type="button">Copiar propriedades</button>
+      </div>
+      <textarea class="debug-object-output" rows="7" readonly aria-label="Propriedades dos objetos"></textarea>
+      <p class="debug-status" aria-live="polite"></p>
+      <button class="debug-reset-camera" type="button">Reset camera</button>
+    </div>
+  `;
+  document.body.appendChild(panel);
+
+  const gridToggle = panel.querySelector('.debug-grid-toggle');
+  const objectMoveToggle = panel.querySelector('.debug-object-move-toggle');
+  const objectResizeToggle = panel.querySelector('.debug-object-resize-toggle');
+  const applyObjectsButton = panel.querySelector('.debug-apply-objects');
+  const copyObjectsButton = panel.querySelector('.debug-copy-objects');
+  const objectOutput = panel.querySelector('.debug-object-output');
+  const debugStatus = panel.querySelector('.debug-status');
+  const resetCameraButton = panel.querySelector('.debug-reset-camera');
+  const minimizeButton = panel.querySelector('.debug-panel__minimize');
+  const header = panel.querySelector('.debug-panel__header');
+  cameraInfoNode = panel.querySelector('.debug-readout');
+
+  gridToggle.checked = debugState.gridVisible;
+  objectMoveToggle.checked = objectEditor.moveEnabled;
+  objectResizeToggle.checked = objectEditor.resizeEnabled;
+  objectResizeToggle.disabled = !objectEditor.moveEnabled;
+  objectOutput.value = objectEditor.getExportText();
+  setPanelOpen(debugState.panelOpen);
+  positionPanel(panel);
+
+  button.addEventListener('click', () => {
+    setPanelOpen(true);
+    saveDebugState({ panelOpen: true });
+  });
+
+  minimizeButton.addEventListener('click', () => {
+    setPanelOpen(false);
+    saveDebugState({ panelOpen: false });
+  });
+
+  gridToggle.addEventListener('change', () => {
+    const gridVisible = gridToggle.checked;
+    faceLines.visible = gridVisible;
+    outline.visible = gridVisible;
+    saveDebugState({ gridVisible });
+  });
+
+  objectMoveToggle.addEventListener('change', () => {
+    const enabled = objectMoveToggle.checked;
+    objectEditor.setMoveEnabled(enabled);
+    objectResizeToggle.disabled = !enabled;
+
+    if (!enabled) {
+      objectResizeToggle.checked = false;
+      objectEditor.setResizeEnabled(false);
+    }
+
+    objectOutput.value = objectEditor.getExportText();
+  });
+
+  objectResizeToggle.addEventListener('change', () => {
+    objectEditor.setResizeEnabled(objectResizeToggle.checked);
+  });
+
+  applyObjectsButton.addEventListener('click', () => {
+    objectOutput.value = objectEditor.applyLocalChanges();
+    showDebugStatus('Aplicado no localStorage.');
+  });
+
+  copyObjectsButton.addEventListener('click', async () => {
+    try {
+      objectOutput.value = await objectEditor.copyProperties();
+      showDebugStatus('Propriedades copiadas.');
+    } catch {
+      objectOutput.select();
+      showDebugStatus('Nao foi possivel copiar automaticamente. O texto esta selecionado.');
+    }
+  });
+
+  resetCameraButton.addEventListener('click', () => {
+    useSavedCamera = false;
+    saveDebugState({ camera: null });
+    resize();
+  });
+
+  controls.addEventListener('change', () => {
+    if (!isLocalDebug) {
+      return;
+    }
+
+    useSavedCamera = true;
+    scheduleCameraSave();
+  });
+
+  makeDraggable(panel, header);
+
+  function showDebugStatus(message) {
+    debugStatus.textContent = message;
+    window.clearTimeout(showDebugStatus.timer);
+    showDebugStatus.timer = window.setTimeout(() => {
+      debugStatus.textContent = '';
+    }, 2200);
+  }
+
+  function setPanelOpen(isOpen) {
+    panel.hidden = !isOpen;
+    button.hidden = isOpen;
+  }
+
+  function positionPanel(node) {
+    const width = 320;
+    const height = 260;
+    const x = Number.isFinite(debugState.panelX) ? debugState.panelX : window.innerWidth - width - 18;
+    const y = Number.isFinite(debugState.panelY) ? debugState.panelY : window.innerHeight - height - 18;
+    node.style.left = `${THREE.MathUtils.clamp(x, 12, window.innerWidth - 120)}px`;
+    node.style.top = `${THREE.MathUtils.clamp(y, 12, window.innerHeight - 80)}px`;
+  }
+
+  window.updateDebugCameraInfo = () => {
+    const info = getCameraDebugInfo();
+    cameraInfoNode.innerHTML = `
+      <dl>
+        <div><dt>Camera</dt><dd>${formatVector(info.position)}</dd></div>
+        <div><dt>Alvo</dt><dd>${formatVector(info.target)}</dd></div>
+        <div><dt>Distancia</dt><dd>${info.distance.toFixed(2)}</dd></div>
+        <div><dt>Polar</dt><dd>${info.polarDeg.toFixed(1)} deg</dd></div>
+        <div><dt>Azimute</dt><dd>${info.azimuthDeg.toFixed(1)} deg</dd></div>
+      </dl>
+    `;
+  };
+}
+
+function updateDebugCameraInfo() {
+  window.updateDebugCameraInfo?.();
+}
+
+function setupKeyboardCameraPan() {
+  window.addEventListener('keydown', (event) => {
+    if (!isCameraPanKey(event.key)) {
+      return;
+    }
+
+    event.preventDefault();
+    keyboardPanKeys.add(event.key);
+    updateKeyboardCameraPan(1 / 30);
+  });
+
+  window.addEventListener('keyup', (event) => {
+    if (!isCameraPanKey(event.key)) {
+      return;
+    }
+
+    event.preventDefault();
+    keyboardPanKeys.delete(event.key);
+    scheduleCameraSave();
+  });
+
+  window.addEventListener('blur', () => {
+    keyboardPanKeys.clear();
+  });
+}
+
+function updateKeyboardCameraPan(delta) {
+  if (keyboardPanKeys.size === 0) {
+    return;
+  }
+
+  camera.getWorldDirection(cameraForward);
+  cameraRight.crossVectors(cameraForward, camera.up).normalize();
+  cameraUp.copy(camera.up).normalize();
+  cameraMove.set(0, 0, 0);
+
+  if (keyboardPanKeys.has('ArrowLeft')) {
+    cameraMove.addScaledVector(cameraRight, -1);
+  }
+
+  if (keyboardPanKeys.has('ArrowRight')) {
+    cameraMove.add(cameraRight);
+  }
+
+  if (keyboardPanKeys.has('ArrowUp')) {
+    cameraMove.add(cameraUp);
+  }
+
+  if (keyboardPanKeys.has('ArrowDown')) {
+    cameraMove.addScaledVector(cameraUp, -1);
+  }
+
+  if (cameraMove.lengthSq() === 0) {
+    return;
+  }
+
+  const distance = camera.position.distanceTo(controls.target);
+  const panSpeed = THREE.MathUtils.clamp(distance * 0.82, 2.2, 12);
+  cameraMove.normalize().multiplyScalar(panSpeed * delta);
+  camera.position.add(cameraMove);
+  controls.target.add(cameraMove);
+  useSavedCamera = true;
+  scheduleCameraSave();
+}
+
+function isCameraPanKey(key) {
+  return key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown';
+}
+
+function makeDraggable(panel, handle) {
+  let dragOffsetX = 0;
+  let dragOffsetY = 0;
+  let dragging = false;
+
+  handle.addEventListener('pointerdown', (event) => {
+    if (event.target.closest('button, input, textarea, select, label')) {
+      return;
+    }
+
+    dragging = true;
+    dragOffsetX = event.clientX - panel.offsetLeft;
+    dragOffsetY = event.clientY - panel.offsetTop;
+    handle.setPointerCapture(event.pointerId);
+  });
+
+  handle.addEventListener('pointermove', (event) => {
+    if (!dragging) {
+      return;
+    }
+
+    const x = THREE.MathUtils.clamp(event.clientX - dragOffsetX, 8, window.innerWidth - panel.offsetWidth - 8);
+    const y = THREE.MathUtils.clamp(event.clientY - dragOffsetY, 8, window.innerHeight - panel.offsetHeight - 8);
+    panel.style.left = `${x}px`;
+    panel.style.top = `${y}px`;
+  });
+
+  handle.addEventListener('pointerup', (event) => {
+    dragging = false;
+    handle.releasePointerCapture(event.pointerId);
+    saveDebugState({ panelX: panel.offsetLeft, panelY: panel.offsetTop });
+  });
+}
