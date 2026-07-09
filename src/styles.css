@@ -86,6 +86,7 @@ body.object-editor-active canvas:active {
 
 .debug-panel__minimize,
 .debug-reset-camera,
+.debug-reset-water-colors,
 .debug-apply-objects,
 .debug-copy-objects {
   border: 1px solid rgb(193 255 246 / 24%);
@@ -131,6 +132,45 @@ body.object-editor-active canvas:active {
   color: #c6e8e4;
 }
 
+.debug-water-colors {
+  overflow: hidden;
+  border: 1px solid rgb(193 255 246 / 16%);
+  border-radius: 6px;
+  background: rgb(0 0 0 / 14%);
+}
+
+.debug-water-colors summary {
+  padding: 8px 9px;
+  color: #d9fffa;
+  cursor: pointer;
+  user-select: none;
+}
+
+.debug-color-grid {
+  display: grid;
+  gap: 7px;
+  padding: 0 9px 9px;
+}
+
+.debug-color-grid label {
+  display: grid;
+  grid-template-columns: 1fr 34px;
+  align-items: center;
+  gap: 8px;
+  color: #bce8e2;
+  font-size: 12px;
+}
+
+.debug-color-grid input {
+  width: 34px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid rgb(193 255 246 / 24%);
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+}
+
 .debug-readout {
   overflow: hidden;
   border: 1px solid rgb(193 255 246 / 16%);
@@ -173,10 +213,16 @@ body.object-editor-active canvas:active {
 }
 
 .debug-reset-camera,
+.debug-reset-water-colors,
 .debug-apply-objects,
 .debug-copy-objects {
   min-height: 34px;
   border-radius: 6px;
+}
+
+.debug-reset-water-colors {
+  width: calc(100% - 18px);
+  margin: 0 9px 9px;
 }
 
 .debug-object-output {
@@ -198,6 +244,7 @@ body.object-editor-active canvas:active {
 }
 
 .debug-reset-camera:hover,
+.debug-reset-water-colors:hover,
 .debug-apply-objects:hover,
 .debug-copy-objects:hover,
 .debug-panel__minimize:hover {

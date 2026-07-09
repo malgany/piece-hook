@@ -5,8 +5,21 @@ import './styles.css';
 const app = document.querySelector('#app');
 const isLocalDebug = import.meta.env.DEV || ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
 const debugStorageKey = 'futebol-embaixadinha:debug';
-const debugObjectsVersion = 2;
+const debugObjectsVersion = 7;
+const debugWaterColorsVersion = 2;
+const waterColorDefaults = {
+  surfaceDeep: '#0b8eb8',
+  surfaceLight: '#7ee8ff',
+  foam: '#e8fff4',
+  volumeNear: '#1799b8',
+  volumeFog: '#1f6d83',
+  volumeDeep: '#123d55',
+  curtainSurface: '#0f7088',
+  curtainMid: '#0e4f68',
+  curtainDeep: '#082b3e',
+};
 const debugState = loadDebugState();
+const waterColors = normalizeWaterColors(debugState.waterColors);
 
 const scene = new THREE.Scene();
 const textureLoader = new THREE.TextureLoader();
@@ -124,24 +137,32 @@ applyRidgeVisualTransform();
 backgroundRidge.renderOrder = 1.5;
 platform.add(backgroundRidge);
 
-const boatTexture = textureLoader.load('/assets/boat-fish.webp');
-boatTexture.colorSpace = THREE.SRGBColorSpace;
-boatTexture.anisotropy = renderer.capabilities.getMaxAnisotropy();
-boatTexture.minFilter = THREE.LinearMipmapLinearFilter;
-boatTexture.magFilter = THREE.LinearFilter;
+const boatBackTexture = loadSceneTexture('/assets/barco2.png');
+const boatFrontTexture = loadSceneTexture('/assets/barco1.png');
 
-const boatHeight = 1.28;
-const boatWidth = boatHeight * (1305 / 600);
+const boatHeight = 0.72;
+const boatWidth = boatHeight * (1269 / 334);
+const boatBackWidth = boatWidth * (1195 / 1269);
+const boatBackHeight = boatBackWidth * (165 / 1195);
 const boatGeometry = new THREE.PlaneGeometry(boatWidth, boatHeight, 1, 1);
-const boatMaterial = makeBoatMaterial(boatTexture);
-const boat = new THREE.Mesh(boatGeometry, boatMaterial);
-boat.renderOrder = 6;
-platform.add(boat);
-const boatTransform = getSavedObjectTransform('boat', {
+const boatBackGeometry = new THREE.PlaneGeometry(boatBackWidth, boatBackHeight, 1, 1);
+const boatBack = new THREE.Mesh(boatBackGeometry, makeBoatMaterial(boatBackTexture));
+const boatFront = new THREE.Mesh(boatGeometry, makeBoatMaterial(boatFrontTexture));
+boatBack.renderOrder = 4.6;
+boatFront.renderOrder = 6;
+platform.add(boatBack, boatFront);
+const boatFrontTransform = getSavedObjectTransform('barco1', {
   x: 0.84,
-  y: 0.42,
+  y: 0.27,
   z: 2.94,
   scale: 1.3252,
+  rotationZ: 0,
+});
+const boatBackTransform = getSavedObjectTransform('barco2', {
+  x: 0.9179,
+  y: 0.4112,
+  z: 2.6774,
+  scale: 1.3992,
   rotationZ: 0,
 });
 
@@ -157,14 +178,101 @@ const boatFoamBaseY = boatFoam.position.y;
 const boatFoamOffset = new THREE.Vector3(0.02, 0, 0.2);
 applyBoatVisualTransform(0, 0);
 
+const fisherBodyTexture = loadCharacterTexture('/assets/character/body.png');
+const fisherHeadTexture = loadCharacterTexture('/assets/character/head.png');
+const fisherArmTexture = loadCharacterTexture('/assets/character/arm.png');
+const fisherBackArmTexture = loadCharacterTexture('/assets/character/arm-back.png');
+const fisherBodyHeight = 1.32;
+const fisherBodyWidth = fisherBodyHeight * (501 / 373);
+const fisherHeadHeight = 1;
+const fisherHeadWidth = fisherHeadHeight * (359 / 373);
+const fisherArmHeight = 0.68;
+const fisherArmWidth = fisherArmHeight * (333 / 257);
+const fisherBackArmHeight = 0.46;
+const fisherBackArmWidth = fisherBackArmHeight * (236 / 149);
+const fisherBody = makeCharacterPart(fisherBodyTexture, fisherBodyWidth, fisherBodyHeight, 5);
+const fisherHead = makeCharacterPart(fisherHeadTexture, fisherHeadWidth, fisherHeadHeight, 5.25);
+const fisherArm = makeCharacterPart(fisherArmTexture, fisherArmWidth, fisherArmHeight, 5.2);
+const fisherBackArm = makeCharacterPart(fisherBackArmTexture, fisherBackArmWidth, fisherBackArmHeight, 4.9);
+const fisherBodyTransform = getSavedObjectTransform('fisherBody', {
+  x: 0.777,
+  y: 0.3656,
+  z: 2.6982,
+  scale: 0.82,
+  rotationZ: 0,
+});
+const fisherHeadTransform = getSavedObjectTransform('fisherHead', {
+  x: 0.8971,
+  y: 1,
+  z: 2.7058,
+  scale: 0.82,
+  rotationZ: 0,
+});
+const fisherArmTransform = getSavedObjectTransform('fisherArm', {
+  x: 0.9155,
+  y: 0.3488,
+  z: 2.7745,
+  scale: 0.82,
+  rotationZ: 0,
+});
+const fisherBackArmTransform = getSavedObjectTransform('fisherBackArm', {
+  x: 0.5918,
+  y: 0.4884,
+  z: 2.7082,
+  scale: 0.82,
+  rotationZ: -0.04,
+});
+platform.add(fisherBackArm, fisherBody, fisherArm, fisherHead);
+applyFisherVisualTransform(0, 0, 0, 0);
+
 const editableObjects = [
   {
-    id: 'boat',
-    mesh: boat,
-    transform: boatTransform,
+    id: 'barco2',
+    mesh: boatBack,
+    transform: boatBackTransform,
+    width: boatBackWidth,
+    height: boatBackHeight,
+    apply: applyBoatBackVisualTransform,
+  },
+  {
+    id: 'barco1',
+    mesh: boatFront,
+    transform: boatFrontTransform,
     width: boatWidth,
     height: boatHeight,
-    apply: applyBoatVisualTransform,
+    apply: applyBoatFrontVisualTransform,
+  },
+  {
+    id: 'fisherBackArm',
+    mesh: fisherBackArm,
+    transform: fisherBackArmTransform,
+    width: fisherBackArmWidth,
+    height: fisherBackArmHeight,
+    apply: applyFisherBackArmVisualTransform,
+  },
+  {
+    id: 'fisherBody',
+    mesh: fisherBody,
+    transform: fisherBodyTransform,
+    width: fisherBodyWidth,
+    height: fisherBodyHeight,
+    apply: applyFisherBodyVisualTransform,
+  },
+  {
+    id: 'fisherArm',
+    mesh: fisherArm,
+    transform: fisherArmTransform,
+    width: fisherArmWidth,
+    height: fisherArmHeight,
+    apply: applyFisherArmVisualTransform,
+  },
+  {
+    id: 'fisherHead',
+    mesh: fisherHead,
+    transform: fisherHeadTransform,
+    width: fisherHeadWidth,
+    height: fisherHeadHeight,
+    apply: applyFisherHeadVisualTransform,
   },
   {
     id: 'backgroundRidge',
@@ -234,9 +342,9 @@ function makeWaterTopMaterial() {
     depthWrite: false,
     uniforms: {
       uTime: { value: 0 },
-      uDeepColor: { value: new THREE.Color(0x138d96) },
-      uLightColor: { value: new THREE.Color(0xa6fff0) },
-      uFoamColor: { value: new THREE.Color(0xe8fff4) },
+      uDeepColor: { value: new THREE.Color(waterColors.surfaceDeep) },
+      uLightColor: { value: new THREE.Color(waterColors.surfaceLight) },
+      uFoamColor: { value: new THREE.Color(waterColors.foam) },
     },
     vertexShader: `
       uniform float uTime;
@@ -285,9 +393,9 @@ function makeWaterVolumeMaterial(depth, height) {
       uCellSize: { value: cellSize },
       uHalfDepth: { value: depth / 2 },
       uHalfHeight: { value: height / 2 },
-      uNearColor: { value: new THREE.Color(0x2fb8b3) },
-      uFogColor: { value: new THREE.Color(0x356f58) },
-      uDeepColor: { value: new THREE.Color(0x234f43) },
+      uNearColor: { value: new THREE.Color(waterColors.volumeNear) },
+      uFogColor: { value: new THREE.Color(waterColors.volumeFog) },
+      uDeepColor: { value: new THREE.Color(waterColors.volumeDeep) },
     },
     vertexShader: `
       varying vec3 vLocalPosition;
@@ -330,9 +438,9 @@ function makeUnderwaterCurtainMaterial(height) {
     side: THREE.DoubleSide,
     uniforms: {
       uHalfHeight: { value: height / 2 },
-      uSurfaceColor: { value: new THREE.Color(0x146a64) },
-      uMidColor: { value: new THREE.Color(0x124b39) },
-      uDeepColor: { value: new THREE.Color(0x0b2d20) },
+      uSurfaceColor: { value: new THREE.Color(waterColors.curtainSurface) },
+      uMidColor: { value: new THREE.Color(waterColors.curtainMid) },
+      uDeepColor: { value: new THREE.Color(waterColors.curtainDeep) },
     },
     vertexShader: `
       varying vec3 vLocalPosition;
@@ -371,8 +479,8 @@ function makeWaterEdgeFoamMaterial() {
     side: THREE.DoubleSide,
     uniforms: {
       uTime: { value: 0 },
-      uFoamColor: { value: new THREE.Color(0xe8fff4) },
-      uSoftColor: { value: new THREE.Color(0x9ffff0) },
+      uFoamColor: { value: new THREE.Color(waterColors.foam) },
+      uSoftColor: { value: new THREE.Color(waterColors.surfaceLight) },
     },
     vertexShader: `
       uniform float uTime;
@@ -411,6 +519,15 @@ function makeWaterEdgeFoamMaterial() {
   });
 }
 
+function loadSceneTexture(path) {
+  const texture = textureLoader.load(path);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  return texture;
+}
+
 function makeBoatMaterial(texture) {
   return new THREE.MeshBasicMaterial({
     map: texture,
@@ -419,6 +536,25 @@ function makeBoatMaterial(texture) {
     alphaTest: 0.08,
     depthWrite: true,
   });
+}
+
+function loadCharacterTexture(path) {
+  return loadSceneTexture(path);
+}
+
+function makeCharacterPart(texture, width, height, renderOrder) {
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(width, height, 1, 1),
+    new THREE.MeshBasicMaterial({
+      map: texture,
+      transparent: true,
+      alphaTest: 0.04,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+  mesh.renderOrder = renderOrder;
+  return mesh;
 }
 
 function makeBoatFoamMaterial() {
@@ -570,6 +706,7 @@ function animate() {
   waterTopMaterial.uniforms.uTime.value = clock.elapsedTime;
   waterEdgeFoamMaterial.uniforms.uTime.value = clock.elapsedTime;
   updateBoatBob(clock.elapsedTime);
+  updateFisherCharacter(clock.elapsedTime);
   updateKeyboardCameraPan(delta);
   controls.update();
   updateDebugCameraInfo();
@@ -587,18 +724,68 @@ function updateBoatBob(time) {
   applyBoatVisualTransform(bob, tilt);
 }
 
+function updateFisherCharacter(time) {
+  const bodyTilt = Math.sin(time * 0.72 + 0.8) * 0.03;
+  const headTilt = Math.sin(time * 1.15 + 1.6) * 0.07;
+  const armSwing = Math.sin(time * 1.05 + 0.35) * 0.11;
+  const backArmSwing = Math.sin(time * 0.9 + 2.1) * 0.07;
+
+  applyFisherVisualTransform(bodyTilt, headTilt, armSwing, backArmSwing);
+}
+
 function applyBoatVisualTransform(bob, tilt) {
-  const scale = boatTransform.scale;
-  boat.position.set(boatTransform.x, boatTransform.y + bob, boatTransform.z);
-  boat.rotation.z = boatTransform.rotationZ + tilt;
-  boat.scale.setScalar(scale);
+  applyBoatFrontVisualTransform(bob, tilt);
+  applyBoatBackVisualTransform(bob * 0.75, tilt);
+}
+
+function applyBoatFrontVisualTransform(bob = 0, tilt = 0) {
+  const scale = boatFrontTransform.scale;
+  boatFront.position.set(boatFrontTransform.x, boatFrontTransform.y + bob, boatFrontTransform.z);
+  boatFront.rotation.z = boatFrontTransform.rotationZ + tilt;
+  boatFront.scale.setScalar(scale);
 
   boatFoam.position.set(
-    boatTransform.x + boatFoamOffset.x * scale,
+    boatFrontTransform.x + boatFoamOffset.x * scale,
     boatFoamBaseY + bob * 0.55,
-    boatTransform.z + boatFoamOffset.z * scale
+    boatFrontTransform.z + boatFoamOffset.z * scale
   );
   boatFoam.scale.set(scale, 1, 1);
+}
+
+function applyBoatBackVisualTransform(bob = 0, tilt = 0) {
+  const scale = boatBackTransform.scale;
+  boatBack.position.set(boatBackTransform.x, boatBackTransform.y + bob, boatBackTransform.z);
+  boatBack.rotation.z = boatBackTransform.rotationZ + tilt;
+  boatBack.scale.setScalar(scale);
+}
+
+function applyFisherVisualTransform(bodyTilt, headTilt, armSwing, backArmSwing) {
+  applyFisherBodyVisualTransform(bodyTilt);
+  applyFisherHeadVisualTransform(headTilt - bodyTilt * 0.4, Math.sin(clock.elapsedTime * 0.9) * 0.025);
+  applyFisherArmVisualTransform(armSwing);
+  applyFisherBackArmVisualTransform(backArmSwing);
+}
+
+function applyFisherBodyVisualTransform(rotationOffset = 0) {
+  applyPartVisualTransform(fisherBody, fisherBodyTransform, rotationOffset);
+}
+
+function applyFisherHeadVisualTransform(rotationOffset = 0, yOffset = 0) {
+  applyPartVisualTransform(fisherHead, fisherHeadTransform, rotationOffset, yOffset);
+}
+
+function applyFisherArmVisualTransform(rotationOffset = 0) {
+  applyPartVisualTransform(fisherArm, fisherArmTransform, rotationOffset);
+}
+
+function applyFisherBackArmVisualTransform(rotationOffset = 0) {
+  applyPartVisualTransform(fisherBackArm, fisherBackArmTransform, rotationOffset);
+}
+
+function applyPartVisualTransform(mesh, transform, rotationOffset = 0, yOffset = 0) {
+  mesh.position.set(transform.x, transform.y + yOffset, transform.z);
+  mesh.rotation.z = transform.rotationZ + rotationOffset;
+  mesh.scale.setScalar(transform.scale);
 }
 
 function applyRidgeVisualTransform() {
@@ -615,6 +802,8 @@ function loadDebugState() {
     objectResizeEnabled: false,
     objects: {},
     objectsVersion: debugObjectsVersion,
+    waterColors: waterColorDefaults,
+    waterColorsVersion: debugWaterColorsVersion,
     panelOpen: false,
     panelX: null,
     panelY: null,
@@ -629,9 +818,15 @@ function loadDebugState() {
     const saved = JSON.parse(window.localStorage.getItem(debugStorageKey) || '{}');
     const nextState = { ...defaults, ...saved };
 
-    if (nextState.objectsVersion !== debugObjectsVersion) {
+    if (saved.objectsVersion !== debugObjectsVersion) {
       nextState.objects = {};
       nextState.objectsVersion = debugObjectsVersion;
+      window.localStorage.setItem(debugStorageKey, JSON.stringify(nextState));
+    }
+
+    if (saved.waterColorsVersion !== debugWaterColorsVersion) {
+      nextState.waterColors = waterColorDefaults;
+      nextState.waterColorsVersion = debugWaterColorsVersion;
       window.localStorage.setItem(debugStorageKey, JSON.stringify(nextState));
     }
 
@@ -648,6 +843,44 @@ function saveDebugState(nextState) {
 
   Object.assign(debugState, nextState);
   window.localStorage.setItem(debugStorageKey, JSON.stringify(debugState));
+}
+
+function normalizeWaterColors(value = {}) {
+  return Object.fromEntries(
+    Object.entries(waterColorDefaults).map(([key, fallback]) => [
+      key,
+      normalizeHexColor(value[key], fallback),
+    ])
+  );
+}
+
+function normalizeHexColor(value, fallback) {
+  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : fallback;
+}
+
+function applyWaterColors(nextColors = waterColors) {
+  const normalized = normalizeWaterColors(nextColors);
+  Object.assign(waterColors, normalized);
+
+  waterTopMaterial.uniforms.uDeepColor.value.set(waterColors.surfaceDeep);
+  waterTopMaterial.uniforms.uLightColor.value.set(waterColors.surfaceLight);
+  waterTopMaterial.uniforms.uFoamColor.value.set(waterColors.foam);
+  baseMaterial.uniforms.uNearColor.value.set(waterColors.volumeNear);
+  baseMaterial.uniforms.uFogColor.value.set(waterColors.volumeFog);
+  baseMaterial.uniforms.uDeepColor.value.set(waterColors.volumeDeep);
+  underwaterCurtain.material.uniforms.uSurfaceColor.value.set(waterColors.curtainSurface);
+  underwaterCurtain.material.uniforms.uMidColor.value.set(waterColors.curtainMid);
+  underwaterCurtain.material.uniforms.uDeepColor.value.set(waterColors.curtainDeep);
+  waterEdgeFoamMaterial.uniforms.uFoamColor.value.set(waterColors.foam);
+  waterEdgeFoamMaterial.uniforms.uSoftColor.value.set(waterColors.surfaceLight);
+
+  return normalized;
+}
+
+function saveWaterColors(nextColors) {
+  const normalized = applyWaterColors(nextColors);
+  saveDebugState({ waterColors: normalized });
+  return normalized;
 }
 
 function getSavedObjectTransform(id, defaults) {
@@ -756,6 +989,7 @@ function createObjectEditor() {
     dragging: null,
     resizing: null,
     overlay: null,
+    lastPick: null,
     setMoveEnabled,
     setResizeEnabled,
     applyLocalChanges,
@@ -845,7 +1079,7 @@ function createObjectEditor() {
           rows: gridRows,
           cellSize: roundTransformValue(cellSize),
           snapStep: roundTransformValue(cellSize / 2),
-          snapMode: 'half-cell inside water bounds, free outside',
+          snapMode: 'free movement for editable objects',
         },
       },
       null,
@@ -858,14 +1092,16 @@ function createObjectEditor() {
       return;
     }
 
-    const editableObject = pickEditableObject(event);
+    const candidates = getEditableObjectHits(event);
 
-    if (!editableObject) {
+    if (!candidates.length) {
+      editor.lastPick = null;
       editor.selected = null;
       updateObjectEditorOverlay();
       return;
     }
 
+    const editableObject = getDragTargetFromCandidates(candidates);
     const startPoint = getPointerPointOnCameraPlane(event, editableObject.mesh.position);
 
     if (!startPoint) {
@@ -879,6 +1115,10 @@ function createObjectEditor() {
     editor.dragging = {
       pointerId: event.pointerId,
       editableObject,
+      candidates,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      moved: false,
       startPoint,
       startTransform: { ...editableObject.transform },
       plane: getCameraDragPlane(editableObject.mesh.position),
@@ -905,15 +1145,20 @@ function createObjectEditor() {
     event.preventDefault();
     const { editableObject, startPoint, startTransform } = editor.dragging;
     const delta = currentPoint.clone().sub(startPoint);
-    const next = snapObjectPosition({
-      x: startTransform.x + delta.x,
-      y: startTransform.y + delta.y,
-      z: startTransform.z + delta.z,
-    });
+    const movedDistance = distance2d(
+      editor.dragging.startClientX,
+      editor.dragging.startClientY,
+      event.clientX,
+      event.clientY
+    );
 
-    editableObject.transform.x = next.x;
-    editableObject.transform.y = next.y;
-    editableObject.transform.z = next.z;
+    if (movedDistance > 4) {
+      editor.dragging.moved = true;
+    }
+
+    editableObject.transform.x = startTransform.x + delta.x;
+    editableObject.transform.y = startTransform.y + delta.y;
+    editableObject.transform.z = startTransform.z + delta.z;
     editableObject.apply(0, 0);
     saveObjectTransformsSoon();
   }
@@ -929,7 +1174,17 @@ function createObjectEditor() {
       return;
     }
 
+    const dragging = editor.dragging;
+    const didMove = dragging.moved;
+
     stopObjectInteraction();
+
+    if (!didMove) {
+      editor.selected = cyclePickedObject(event, dragging.candidates);
+      updateObjectEditorOverlay();
+      return;
+    }
+
     saveObjectTransforms();
   }
 
@@ -986,7 +1241,36 @@ function createObjectEditor() {
   }
 }
 
-function pickEditableObject(event) {
+function getDragTargetFromCandidates(candidates) {
+  if (objectEditor.selected && candidates.includes(objectEditor.selected)) {
+    return objectEditor.selected;
+  }
+
+  return candidates[0];
+}
+
+function cyclePickedObject(event, candidates) {
+  const pointer = { x: event.clientX, y: event.clientY };
+  const ids = candidates.map((editableObject) => editableObject.id);
+  const canCycle =
+    objectEditor.lastPick &&
+    distance2d(objectEditor.lastPick.x, objectEditor.lastPick.y, pointer.x, pointer.y) < 12 &&
+    ids.length === objectEditor.lastPick.ids.length &&
+    ids.every((id, index) => id === objectEditor.lastPick.ids[index]);
+  const currentIndex = objectEditor.selected ? candidates.indexOf(objectEditor.selected) : -1;
+  const baseIndex = canCycle ? objectEditor.lastPick.index : currentIndex;
+  const index = baseIndex >= 0 ? (baseIndex + 1) % candidates.length : 0;
+
+  objectEditor.lastPick = {
+    ...pointer,
+    ids,
+    index,
+  };
+
+  return candidates[index];
+}
+
+function getEditableObjectHits(event) {
   const raycaster = new THREE.Raycaster();
   raycaster.setFromCamera(getPointerNdc(event), camera);
   const hits = raycaster.intersectObjects(
@@ -995,10 +1279,27 @@ function pickEditableObject(event) {
   );
 
   if (!hits.length) {
-    return null;
+    return [];
   }
 
-  return editableObjects.find((editableObject) => editableObject.mesh === hits[0].object) || null;
+  const hitObjects = [];
+  const seen = new Set();
+
+  hits.forEach((hit) => {
+    const editableObject = editableObjects.find((object) => object.mesh === hit.object);
+
+    if (!editableObject || seen.has(editableObject.id)) {
+      return;
+    }
+
+    seen.add(editableObject.id);
+    hitObjects.push(editableObject);
+  });
+
+  return hitObjects.sort((a, b) => {
+    const renderDelta = (b.mesh.renderOrder || 0) - (a.mesh.renderOrder || 0);
+    return renderDelta || editableObjects.indexOf(a) - editableObjects.indexOf(b);
+  });
 }
 
 function getPointerNdc(event) {
@@ -1144,6 +1445,21 @@ function setupDebugPanel() {
         <input class="debug-object-resize-toggle" type="checkbox" />
         <span>Redimensionar</span>
       </label>
+      <details class="debug-water-colors">
+        <summary>Cores da agua</summary>
+        <div class="debug-color-grid">
+          <label><span>Superficie escura</span><input class="debug-water-color" type="color" data-water-color="surfaceDeep" /></label>
+          <label><span>Superficie clara</span><input class="debug-water-color" type="color" data-water-color="surfaceLight" /></label>
+          <label><span>Espuma</span><input class="debug-water-color" type="color" data-water-color="foam" /></label>
+          <label><span>Volume perto</span><input class="debug-water-color" type="color" data-water-color="volumeNear" /></label>
+          <label><span>Volume meio</span><input class="debug-water-color" type="color" data-water-color="volumeFog" /></label>
+          <label><span>Volume fundo</span><input class="debug-water-color" type="color" data-water-color="volumeDeep" /></label>
+          <label><span>Cortina topo</span><input class="debug-water-color" type="color" data-water-color="curtainSurface" /></label>
+          <label><span>Cortina meio</span><input class="debug-water-color" type="color" data-water-color="curtainMid" /></label>
+          <label><span>Cortina fundo</span><input class="debug-water-color" type="color" data-water-color="curtainDeep" /></label>
+        </div>
+        <button class="debug-reset-water-colors" type="button">Reset cores</button>
+      </details>
       <div class="debug-readout" aria-live="polite"></div>
       <div class="debug-actions">
         <button class="debug-apply-objects" type="button">Aplicar</button>
@@ -1164,6 +1480,8 @@ function setupDebugPanel() {
   const objectOutput = panel.querySelector('.debug-object-output');
   const debugStatus = panel.querySelector('.debug-status');
   const resetCameraButton = panel.querySelector('.debug-reset-camera');
+  const resetWaterColorsButton = panel.querySelector('.debug-reset-water-colors');
+  const waterColorInputs = [...panel.querySelectorAll('.debug-water-color')];
   const minimizeButton = panel.querySelector('.debug-panel__minimize');
   const header = panel.querySelector('.debug-panel__header');
   cameraInfoNode = panel.querySelector('.debug-readout');
@@ -1172,6 +1490,7 @@ function setupDebugPanel() {
   objectMoveToggle.checked = objectEditor.moveEnabled;
   objectResizeToggle.checked = objectEditor.resizeEnabled;
   objectResizeToggle.disabled = !objectEditor.moveEnabled;
+  syncWaterColorInputs();
   objectOutput.value = objectEditor.getExportText();
   setPanelOpen(debugState.panelOpen);
   positionPanel(panel);
@@ -1231,6 +1550,23 @@ function setupDebugPanel() {
     resize();
   });
 
+  waterColorInputs.forEach((input) => {
+    input.addEventListener('input', () => {
+      const key = input.dataset.waterColor;
+      if (!key) {
+        return;
+      }
+
+      saveWaterColors({ ...waterColors, [key]: input.value });
+    });
+  });
+
+  resetWaterColorsButton.addEventListener('click', () => {
+    saveWaterColors(waterColorDefaults);
+    syncWaterColorInputs();
+    showDebugStatus('Cores resetadas.');
+  });
+
   controls.addEventListener('change', () => {
     if (!isLocalDebug) {
       return;
@@ -1248,6 +1584,13 @@ function setupDebugPanel() {
     showDebugStatus.timer = window.setTimeout(() => {
       debugStatus.textContent = '';
     }, 2200);
+  }
+
+  function syncWaterColorInputs() {
+    waterColorInputs.forEach((input) => {
+      const key = input.dataset.waterColor;
+      input.value = waterColors[key] || waterColorDefaults[key] || '#000000';
+    });
   }
 
   function setPanelOpen(isOpen) {
