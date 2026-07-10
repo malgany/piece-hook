@@ -933,7 +933,9 @@ function resize() {
 }
 
 window.addEventListener('resize', resize);
-setupKeyboardCameraPan();
+if (isLocalDebug) {
+  setupKeyboardCameraPan();
+}
 resize();
 
 function animate() {
