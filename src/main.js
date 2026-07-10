@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { createFishingGame } from './fishing-game.js';
 import './styles.css';
 
 const app = document.querySelector('#app');
@@ -469,6 +470,18 @@ const fillLight = new THREE.DirectionalLight(0xffb15f, 0.8);
 fillLight.position.set(-5, 3, -2);
 scene.add(fillLight);
 
+const fishingGame = createFishingGame({
+  app,
+  platform,
+  camera,
+  renderer,
+  fishingRod,
+  boatFront,
+  fisherBody,
+  topY,
+  debug: isLocalDebug,
+});
+
 if (isLocalDebug) {
   setupDebugPanel();
 }
@@ -935,6 +948,7 @@ function animate() {
     updateKeyboardCameraPan(delta);
   }
   controls.update();
+  fishingGame.update(delta);
   updateDebugCameraInfo();
   updateObjectEditorOverlay();
   updateSelectionFlash(clock.elapsedTime);
