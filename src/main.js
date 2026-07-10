@@ -58,6 +58,7 @@ app.appendChild(renderer.domElement);
 const clock = new THREE.Clock();
 
 const controls = new OrbitControls(camera, renderer.domElement);
+controls.enabled = isLocalDebug;
 controls.enableDamping = true;
 controls.enablePan = false;
 controls.minDistance = 2.5;
