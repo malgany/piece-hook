@@ -1,43 +1,45 @@
+const assetUrl = (path) => `${import.meta.env.BASE_URL}${path.replace(/^\/+/, '')}`;
+
 export const CATCH_DEFINITIONS = Object.freeze({
   1: {
     face: 1,
     name: 'Peixe amarelo',
-    asset: '/assets/catches/catch-01-yellow-fish.png',
+    asset: assetUrl('assets/catches/catch-01-yellow-fish.png'),
     singleScore: 100,
     tripleScore: 1000,
   },
   2: {
     face: 2,
     name: 'Bota velha',
-    asset: '/assets/catches/catch-03-old-boot.png',
+    asset: assetUrl('assets/catches/catch-03-old-boot.png'),
     singleScore: 0,
     tripleScore: 200,
   },
   3: {
     face: 3,
     name: 'Patinho de borracha',
-    asset: '/assets/catches/catch-04-rubber-duck.png',
+    asset: assetUrl('assets/catches/catch-04-rubber-duck.png'),
     singleScore: 0,
     tripleScore: 300,
   },
   4: {
     face: 4,
     name: 'Lata enferrujada',
-    asset: '/assets/catches/catch-05-rusty-can.png',
+    asset: assetUrl('assets/catches/catch-05-rusty-can.png'),
     singleScore: 0,
     tripleScore: 400,
   },
   5: {
     face: 5,
     name: 'Peixe vermelho',
-    asset: '/assets/catches/catch-02-red-fish.png',
+    asset: assetUrl('assets/catches/catch-02-red-fish.png'),
     singleScore: 50,
     tripleScore: 500,
   },
   6: {
     face: 6,
     name: 'Pneu velho',
-    asset: '/assets/catches/catch-06-old-tire.png',
+    asset: assetUrl('assets/catches/catch-06-old-tire.png'),
     singleScore: 0,
     tripleScore: 600,
   },

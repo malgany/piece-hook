@@ -4,6 +4,7 @@ import { createFishingGame } from './fishing-game.js';
 import './styles.css';
 
 const app = document.querySelector('#app');
+const assetUrl = (path) => `${import.meta.env.BASE_URL}${path.replace(/^\/+/, '')}`;
 const isLocalDebug = import.meta.env.DEV || ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
 const debugStorageKey = 'futebol-embaixadinha:debug';
 const debugObjectsVersion = 16;
@@ -36,7 +37,7 @@ const waterColors = normalizeWaterColors(debugState.waterColors);
 
 const scene = new THREE.Scene();
 const textureLoader = new THREE.TextureLoader();
-const skyTexture = textureLoader.load('/assets/sunset-sky.webp');
+const skyTexture = textureLoader.load(assetUrl('assets/sunset-sky.webp'));
 skyTexture.colorSpace = THREE.SRGBColorSpace;
 scene.background = new THREE.Color(0xb7c2c6);
 
@@ -160,7 +161,7 @@ applyBackgroundSkyVisualTransform();
 backgroundSky.renderOrder = 1.2;
 platform.add(backgroundSky);
 
-const ridgeTexture = textureLoader.load('/assets/background-ridge.webp');
+const ridgeTexture = textureLoader.load(assetUrl('assets/background-ridge.webp'));
 ridgeTexture.colorSpace = THREE.SRGBColorSpace;
 ridgeTexture.anisotropy = renderer.capabilities.getMaxAnisotropy();
 ridgeTexture.minFilter = THREE.LinearMipmapLinearFilter;
@@ -190,8 +191,8 @@ applyRidgeVisualTransform();
 backgroundRidge.renderOrder = 1.5;
 platform.add(backgroundRidge);
 
-const boatBackTexture = loadSceneTexture('/assets/barco2.png');
-const boatFrontTexture = loadSceneTexture('/assets/barco1.png');
+const boatBackTexture = loadSceneTexture(assetUrl('assets/barco2.png'));
+const boatFrontTexture = loadSceneTexture(assetUrl('assets/barco1.png'));
 
 const boatHeight = 0.72;
 const boatWidth = boatHeight * (1269 / 334);
@@ -236,11 +237,11 @@ const boatFoamBaseY = boatFoam.position.y;
 const boatFoamOffset = new THREE.Vector3(0.02, 0, 0.2);
 applyBoatVisualTransform(0, 0);
 
-const fisherBodyTexture = loadCharacterTexture('/assets/character/body.png');
-const fisherHeadTexture = loadCharacterTexture('/assets/character/head.png');
-const fisherHeadEffortTexture = loadCharacterTexture('/assets/character/head-effort.png');
-const fisherArmTexture = loadCharacterTexture('/assets/character/arm.png');
-const fisherBackArmTexture = loadCharacterTexture('/assets/character/arm-back.png');
+const fisherBodyTexture = loadCharacterTexture(assetUrl('assets/character/body.png'));
+const fisherHeadTexture = loadCharacterTexture(assetUrl('assets/character/head.png'));
+const fisherHeadEffortTexture = loadCharacterTexture(assetUrl('assets/character/head-effort.png'));
+const fisherArmTexture = loadCharacterTexture(assetUrl('assets/character/arm.png'));
+const fisherBackArmTexture = loadCharacterTexture(assetUrl('assets/character/arm-back.png'));
 const fisherBodyHeight = 1.32;
 const fisherBodyWidth = fisherBodyHeight * (501 / 373);
 const fisherHeadHeight = 1;
@@ -331,7 +332,7 @@ const editableObjects = [
     transform: boatBackTransform,
     width: boatBackWidth,
     height: boatBackHeight,
-    thumbnail: '/assets/debug-thumbs/barco2.webp',
+    thumbnail: assetUrl('assets/debug-thumbs/barco2.webp'),
     apply: applyBoatBackVisualTransform,
   },
   {
@@ -340,7 +341,7 @@ const editableObjects = [
     transform: boatFrontTransform,
     width: boatWidth,
     height: boatHeight,
-    thumbnail: '/assets/debug-thumbs/barco1.webp',
+    thumbnail: assetUrl('assets/debug-thumbs/barco1.webp'),
     apply: applyBoatFrontVisualTransform,
   },
   {
@@ -351,7 +352,7 @@ const editableObjects = [
     width: fisherBackArmWidth,
     height: fisherBackArmHeight,
     dragMode: 'rotate',
-    thumbnail: '/assets/debug-thumbs/fisher-back-arm.webp',
+    thumbnail: assetUrl('assets/debug-thumbs/fisher-back-arm.webp'),
     apply: applyFisherBackArmVisualTransform,
   },
   {
@@ -363,7 +364,7 @@ const editableObjects = [
     width: fisherBodyWidth,
     height: fisherBodyHeight,
     dragMode: 'rotate',
-    thumbnail: '/assets/debug-thumbs/fisher-body.webp',
+    thumbnail: assetUrl('assets/debug-thumbs/fisher-body.webp'),
     apply: applyFisherBodyVisualTransform,
   },
   {
@@ -374,7 +375,7 @@ const editableObjects = [
     width: fisherArmWidth,
     height: fisherArmHeight,
     dragMode: 'rotate',
-    thumbnail: '/assets/debug-thumbs/fisher-arm.webp',
+    thumbnail: assetUrl('assets/debug-thumbs/fisher-arm.webp'),
     apply: applyFisherArmVisualTransform,
   },
   {
@@ -396,7 +397,7 @@ const editableObjects = [
     width: fisherHeadWidth,
     height: fisherHeadHeight,
     dragMode: 'rotate',
-    thumbnail: '/assets/debug-thumbs/fisher-head.webp',
+    thumbnail: assetUrl('assets/debug-thumbs/fisher-head.webp'),
     variantIndex: 0,
     variants: [
       { label: '1', texture: fisherHeadTexture },
@@ -410,7 +411,7 @@ const editableObjects = [
     transform: backgroundSkyTransform,
     width: backgroundSkyWidth,
     height: backgroundSkyHeight,
-    thumbnail: '/assets/debug-thumbs/background-sky.webp',
+    thumbnail: assetUrl('assets/debug-thumbs/background-sky.webp'),
     apply: applyBackgroundSkyVisualTransform,
   },
   {
@@ -419,7 +420,7 @@ const editableObjects = [
     transform: ridgeTransform,
     width: ridgeWidth,
     height: ridgeHeight,
-    thumbnail: '/assets/debug-thumbs/background-ridge.webp',
+    thumbnail: assetUrl('assets/debug-thumbs/background-ridge.webp'),
     apply: applyRidgeVisualTransform,
   },
 ];
